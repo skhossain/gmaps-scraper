@@ -8,7 +8,7 @@ The new app goes into a **separate folder, `/var/www/crm`**. Important: the old 
 the git repository, so **never run `git pull` in `/var/www/gmaps-scraper`** once that deletion has been pushed:
 it would delete the running old app. Use `/var/www/crm` for everything new.
 
-Commands are for Ubuntu 24.04. Replace `crm.example.com` with your domain and the paths if yours differ.
+Commands are for Ubuntu 24.04. The live domain is `datacollec.probaldip.com` (behind Cloudflare); change the paths if yours differ.
 
 ## A. Prepare the server (once)
 
@@ -40,8 +40,8 @@ php artisan optimize
 sudo chown -R www-data:www-data storage bootstrap/cache
 ```
 
-nginx: copy `deploy/nginx.conf` (it is commented). **Test first on a second name**, e.g. `new.crm.example.com`, so
-the old app stays on the real domain: `certbot --nginx -d new.crm.example.com`.
+nginx: copy `deploy/nginx.conf` (it is commented). **Test first on a second name**, e.g. `newcrm.probaldip.com`, so
+the old app stays on the real domain: `certbot --nginx -d newcrm.probaldip.com`.
 For that test, `APP_URL` and `VITE_REVERB_HOST` must be the test name (then `npm run build` and `php artisan optimize`).
 
 ## C. Trial run with a copy of the live data (changes nothing in the old app)
@@ -70,10 +70,10 @@ WhatsApp to the old app. Fix anything now; you can repeat the import as often as
    cd /var/www/crm/laravel-app
    php artisan crm:import-sqlite /tmp/final-copy.db --fresh --temp-password='<tell users this>' --no-interaction
    ```
-3. nginx: point the real domain `crm.example.com` at `laravel-app/public` (the `server_name` in `deploy/nginx.conf`),
+3. nginx: point the real domain `datacollec.probaldip.com` at `laravel-app/public` (the `server_name` in `deploy/nginx.conf`),
    set `APP_URL` / `VITE_REVERB_HOST` back to the real domain, `npm run build && php artisan optimize`,
    `nginx -t && systemctl reload nginx`.
-4. Meta → your app → WhatsApp → Configuration → Webhook: URL `https://crm.example.com/webhooks/whatsapp`,
+4. Meta → your app → WhatsApp → Configuration → Webhook: URL `https://datacollec.probaldip.com/webhooks/whatsapp`,
    the same verify token (`WHATSAPP_VERIFY_TOKEN`), subscribe **messages** and **calls**.
    (If the URL is the same as before, only the fields need checking.)
 5. `pm2 reload ecosystem.config.cjs && pm2 save && pm2 startup` (the last one prints a command to run once,
@@ -86,7 +86,7 @@ WhatsApp to the old app. Fix anything now; you can repeat the import as often as
 
 ```bash
 pm2 stop ecosystem.config.cjs            # new app's background processes
-# nginx: point crm.example.com back to the old app (proxy to 127.0.0.1:3000), reload nginx
+# nginx: point datacollec.probaldip.com back to the old app (proxy to 127.0.0.1:3000), reload nginx
 pm2 start gmaps-scraper
 ```
 

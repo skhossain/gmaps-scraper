@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { api } from '@/lib/http';
-import { formatTime } from '@/lib/auth';
+import { formatTime, useAuth } from '@/lib/auth';
 import { DIVISIONS, THANAS } from '@/lib/geo';
 
+const { can } = useAuth();
+const canPaid = can('whatsapp.paid'); // mass sending is paid by Meta: needs its own permission
 const props = defineProps({ configured: Boolean, max: Number, placeholders: Array, types: Array, templates: Array });
 
 /* ---------- 1. who ---------- */
@@ -142,10 +144,11 @@ onBeforeUnmount(() => clearTimeout(poll));
                     <label>Delay between messages (s) <input v-model.number="delay" type="number" min="0.3" max="10" step="0.1" class="input mt-1" /></label>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
-                    <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="active || !configured" @click="start">Send to all matching</button>
+                    <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="active || !configured || !canPaid" @click="start">Send to all matching</button>
                     <button v-if="active" class="btn bg-red-600 text-white hover:bg-red-700" @click="stop">Stop</button>
                     <span class="text-sm text-red-600">{{ error }}</span>
                 </div>
+                <p v-if="!canPaid" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Bulk sending is paid by Meta. You need the "paid messages" permission; ask an admin.</p>
             </section>
         </div>
 

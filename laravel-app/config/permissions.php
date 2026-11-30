@@ -1,6 +1,7 @@
 <?php
 
-// Every permission a user can be given. Admins implicitly have all of them.
+// Every permission a user can be given. Admins implicitly have all of them, and only admins change them.
+// 'paid' => true marks actions Meta charges for.
 // Same keys as the old Express app, so imported users keep exactly what they had.
 return [
     'list' => [
@@ -11,14 +12,18 @@ return [
         'crm.view' => ['group' => 'CRM', 'label' => 'View CRM (contact history)'],
         'crm.write' => ['group' => 'CRM', 'label' => 'Add notes and log messages'],
         'templates.manage' => ['group' => 'CRM', 'label' => 'Create / edit message templates'],
-        'inbox.view' => ['group' => 'WhatsApp', 'label' => 'View WhatsApp chats and call history'],
-        'inbox.send' => ['group' => 'WhatsApp', 'label' => 'Send WhatsApp messages (API)'],
-        'calls.receive' => ['group' => 'WhatsApp', 'label' => 'Receive WhatsApp calls'],
-        'calls.make' => ['group' => 'WhatsApp', 'label' => 'Make WhatsApp calls / ask call permission'],
-        'calls.recordings' => ['group' => 'WhatsApp', 'label' => 'Listen to call recordings'],
-        'bulk.send' => ['group' => 'WhatsApp', 'label' => 'Bulk WhatsApp sending + Meta templates'],
+        // WhatsApp messages. Meta's rule: a reply within 24 hours of the customer's last message ("free window")
+        // costs nothing; anything else (templates, bulk) is charged by Meta, so it is a separate permission.
+        'inbox.view' => ['group' => 'WhatsApp messages', 'label' => 'View WhatsApp chats and call history'],
+        'inbox.send' => ['group' => 'WhatsApp messages', 'label' => 'Reply in the free 24-hour window (text messages)'],
+        'whatsapp.paid' => ['group' => 'WhatsApp messages', 'label' => 'Send paid messages: templates, outside the 24-hour window', 'paid' => true],
+        'bulk.send' => ['group' => 'WhatsApp messages', 'label' => 'Bulk WhatsApp sending + submit templates to Meta (also needs "paid messages")', 'paid' => true],
+        // WhatsApp calls: a customer calling us is free; us calling a customer is charged per minute by Meta.
+        'calls.receive' => ['group' => 'WhatsApp calls', 'label' => 'Receive WhatsApp calls (free)'],
+        'calls.make' => ['group' => 'WhatsApp calls', 'label' => 'Make WhatsApp calls / ask call permission', 'paid' => true],
+        'calls.recordings' => ['group' => 'WhatsApp calls', 'label' => 'Listen to call recordings'],
         'logs.view' => ['group' => 'Admin', 'label' => 'View the activity log'],
-        'users.manage' => ['group' => 'Admin', 'label' => 'Manage users and permissions'],
+        'users.manage' => ['group' => 'Admin', 'label' => 'Manage users (add, reset password, delete). Only an admin changes permissions.'],
         'settings.manage' => ['group' => 'Admin', 'label' => 'Change system settings (min delay, backups)'],
     ],
 

@@ -9,7 +9,7 @@ const submit = () => form.post('/login', { onFinish: () => form.reset('password'
     <Head title="Sign in" />
     <main class="mx-auto flex min-h-screen max-w-sm items-center px-4">
         <form class="card w-full space-y-4" @submit.prevent="submit">
-            <h1 class="text-lg font-semibold">Business CRM</h1>
+            <h1 class="text-lg font-semibold">Probal CRM</h1>
             <div>
                 <label for="username" class="mb-1 block text-sm font-medium">Username</label>
                 <input id="username" v-model="form.username" class="input" autocomplete="username" autocapitalize="none" required autofocus />

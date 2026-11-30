@@ -26,7 +26,7 @@ self.addEventListener('push', (e) => {
     }
     // An open, focused tab already rings/shows it.
     if (wins.some((w) => w.focused && w.visibilityState === 'visible') && kind !== 'call-ended') return;
-    await self.registration.showNotification(d.title || 'Business CRM', {
+    await self.registration.showNotification(d.title || 'Probal CRM', {
       body: d.body || '',
       tag: d.tag,
       renotify: !!d.tag,

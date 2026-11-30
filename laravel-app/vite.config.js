@@ -17,6 +17,8 @@ export default defineConfig({
         tailwindcss(),
     ],
     server: {
-        watch: { ignored: ['**/storage/framework/views/**'] },
+        // Only the app's own files need watching: vendor/ alone has thousands of folders and can hit the
+        // system's file-watcher limit (ENOSPC).
+        watch: { ignored: ['**/storage/**', '**/vendor/**', '**/collector-worker/node_modules/**', '**/tests/**'] },
     },
 });

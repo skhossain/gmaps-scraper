@@ -25,6 +25,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: ['webhooks/whatsapp']);
         $middleware->redirectGuestsTo('/login');
         $middleware->redirectUsersTo('/');
+        // A reverse proxy on this machine (nginx on the server, cloudflared when testing) terminates HTTPS:
+        // trust its X-Forwarded-* headers so generated links and redirects use https.
+        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

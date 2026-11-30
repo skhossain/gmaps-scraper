@@ -15,8 +15,9 @@ use Inertia\Response;
 
 /**
  * User management (permission users.manage).
- * Rules: only an admin may create, edit, reset or delete an admin; a non-admin manager may only grant
- * permissions they hold themselves; the last admin can never be removed or demoted.
+ * Rules: only an admin gives or changes permissions and roles (a non-admin manager may add users, who start with
+ * no permissions, reset passwords and delete non-admins); only an admin may touch an admin account; the last
+ * admin can never be removed or demoted.
  */
 class UserController extends Controller
 {
@@ -32,7 +33,8 @@ class UserController extends Controller
             ]),
             'permissions' => collect($list)->map(fn ($p, $key) => ['key' => $key, ...$p])->values(),
             'presets' => [
-                'agent' => ['crm.view', 'crm.write', 'inbox.view', 'inbox.send', 'calls.receive', 'calls.make'],
+                // free actions only; paid ones (templates, bulk, outgoing calls) are ticked one by one
+                'agent' => ['crm.view', 'crm.write', 'inbox.view', 'inbox.send', 'calls.receive'],
                 'collector' => ['collector.run', 'businesses.view', 'businesses.edit', 'businesses.export'],
                 'viewer' => ['businesses.view', 'crm.view', 'inbox.view'],
             ],
@@ -52,11 +54,10 @@ class UserController extends Controller
             throw ValidationException::withMessages(['username' => 'That username already exists.']);
         }
         $actor = $request->user();
-        if ($data['role'] === 'admin') {
-            $this->requireAdmin($actor);
-        }
         $perms = $data['role'] === 'admin' ? [] : array_values(array_unique($data['permissions'] ?? []));
-        $this->ensureCanGrant($actor, $perms, []);
+        if ($data['role'] === 'admin' || $perms) {
+            $this->requireAdmin($actor, 'Only an admin can give permissions. Add the user without any; an admin sets them.');
+        }
 
         $user = User::create([
             'username' => $data['username'], 'password' => $data['password'], 'role' => $data['role'],
@@ -76,9 +77,7 @@ class UserController extends Controller
             'permissions.*' => [Rule::in(array_keys(config('permissions.list')))],
         ]);
         $actor = $request->user();
-        if ($user->isAdmin() || $data['role'] === 'admin') {
-            $this->requireAdmin($actor);
-        }
+        $this->requireAdmin($actor, 'Only an admin can change permissions.');
         if ($user->is($actor) && $actor->isAdmin() && $data['role'] !== 'admin') {
             throw ValidationException::withMessages(['role' => 'You cannot remove your own admin role.']);
         }
@@ -87,7 +86,6 @@ class UserController extends Controller
         }
         $before = ['role' => $user->role, 'permissions' => $user->effectivePermissions()];
         $perms = $data['role'] === 'admin' ? [] : array_values(array_unique($data['permissions'] ?? []));
-        $this->ensureCanGrant($actor, $perms, $user->permissions ?? []);
 
         $user->forceFill(['role' => $data['role'], 'permissions' => $perms])->save();
         $after = $user->effectivePermissions();
@@ -141,22 +139,9 @@ class UserController extends Controller
 
     /* ------------------------------------------------------------------ */
 
-    private function requireAdmin(User $actor): void
+    private function requireAdmin(User $actor, string $message = 'Only an admin can do this to an admin account.'): void
     {
-        abort_unless($actor->isAdmin(), 403, 'Only an admin can do this to an admin account.');
-    }
-
-    /** A non-admin may only hand out permissions they have (keeping ones the target already had is fine). */
-    private function ensureCanGrant(User $actor, array $wanted, array $targetHad): void
-    {
-        if ($actor->isAdmin()) {
-            return;
-        }
-        $mine = $actor->permissions ?? [];
-        $extra = array_diff($wanted, $mine, $targetHad);
-        if ($extra) {
-            throw ValidationException::withMessages(['permissions' => 'You can only grant permissions you have yourself.']);
-        }
+        abort_unless($actor->isAdmin(), 403, $message);
     }
 
     private function adminCount(): int

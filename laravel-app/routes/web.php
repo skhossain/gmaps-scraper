@@ -133,10 +133,10 @@ Route::middleware('auth')->group(function () {
             Route::post('/push/unsubscribe', [PushController::class, 'unsubscribe']);
 
             /* Bulk WhatsApp + Meta templates */
-            Route::get('/whatsapp/templates', [BulkController::class, 'metaTemplates'])->middleware('perm:bulk.send,inbox.send');
+            Route::get('/whatsapp/templates', [BulkController::class, 'metaTemplates'])->middleware('perm:bulk.send,whatsapp.paid');
             Route::middleware('perm:bulk.send')->group(function () {
                 Route::post('/bulk/preview', [BulkController::class, 'preview']);
-                Route::post('/bulk/start', [BulkController::class, 'start']);
+                Route::post('/bulk/start', [BulkController::class, 'start'])->middleware('perm:whatsapp.paid'); // mass sending is paid
                 Route::get('/bulk/status', [BulkController::class, 'status']);
                 Route::post('/bulk/stop', [BulkController::class, 'stop']);
                 Route::post('/templates/{template}/submit-meta', [BulkController::class, 'submitMeta']);

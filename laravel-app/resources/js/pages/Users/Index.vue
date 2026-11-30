@@ -14,10 +14,12 @@ const groups = computed(() => {
 });
 const labelOf = computed(() => Object.fromEntries(props.permissions.map((p) => [p.key, p.label])));
 // A non-admin user manager can only hand out what they have themselves.
-const canGrant = (key) => me.value.role === 'admin' || me.value.permissions.includes(key);
+// Only an admin gives or changes permissions; other managers add users (with none) and reset passwords.
+const isAdmin = computed(() => me.value.role === 'admin');
+const canGrant = () => isAdmin.value;
 
 const editing = ref(null); // the user whose access is being edited, or null = "Add user"
-const form = useForm({ username: '', password: '', role: 'user', permissions: [...props.presets.agent] });
+const form = useForm({ username: '', password: '', role: 'user', permissions: me.value.role === 'admin' ? [...props.presets.agent] : [] });
 
 function startEdit(u) {
     editing.value = u;
@@ -64,14 +66,15 @@ function remove(u) {
                             <p v-if="form.errors.password" class="mt-1 text-sm text-red-600">{{ form.errors.password }}</p>
                         </div>
                     </template>
-                    <div>
+                    <p v-if="!isAdmin" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">The new user starts without permissions. Only an admin can give or change permissions.</p>
+                    <div v-if="isAdmin">
                         <select v-model="form.role" class="input">
                             <option value="user">User (only the permissions ticked below)</option>
                             <option value="admin" :disabled="me.role !== 'admin'">Admin (everything)</option>
                         </select>
                         <p v-if="form.errors.role" class="mt-1 text-sm text-red-600">{{ form.errors.role }}</p>
                     </div>
-                    <div v-if="form.role === 'user'">
+                    <div v-if="isAdmin && form.role === 'user'">
                         <div class="mb-2 flex flex-wrap items-center gap-2 text-xs">
                             <span class="font-semibold text-slate-400 uppercase">Presets</span>
                             <button type="button" class="rounded-full border border-slate-300 px-2.5 py-1 hover:bg-slate-50" @click="preset('agent')">Call / chat agent</button>
@@ -84,7 +87,7 @@ function remove(u) {
                                 <legend class="px-1 text-xs font-semibold text-slate-500 uppercase">{{ group }}</legend>
                                 <label v-for="p in items" :key="p.key" class="flex items-start gap-2 py-1 text-sm" :class="{ 'opacity-50': !canGrant(p.key) }">
                                     <input v-model="form.permissions" type="checkbox" :value="p.key" :disabled="!canGrant(p.key)" class="mt-0.5 h-4 w-4 accent-brand-600" />
-                                    <span>{{ p.label }}</span>
+                                    <span>{{ p.label }}<span v-if="p.paid" class="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 uppercase" title="Meta charges for this">Meta charges</span></span>
                                 </label>
                             </fieldset>
                         </div>
@@ -116,9 +119,10 @@ function remove(u) {
                             <p class="mt-0.5 text-xs text-slate-400">Created {{ formatTime(u.created_at) }}</p>
                         </div>
                         <div class="flex shrink-0 gap-3 text-sm">
-                            <button class="font-medium text-brand-600 hover:underline" @click="startEdit(u)">Edit access</button>
-                            <button class="font-medium text-brand-600 hover:underline" @click="resetPassword(u)">Reset password</button>
-                            <button v-if="u.id !== me.id" class="font-medium text-red-600 hover:underline" @click="remove(u)">Delete</button>
+                            <button v-if="isAdmin" class="font-medium text-brand-600 hover:underline" @click="startEdit(u)">Edit access</button>
+                            <!-- only an admin touches an admin account (the server enforces it too) -->
+                            <button v-if="isAdmin || u.role !== 'admin'" class="font-medium text-brand-600 hover:underline" @click="resetPassword(u)">Reset password</button>
+                            <button v-if="u.id !== me.id && (isAdmin || u.role !== 'admin')" class="font-medium text-red-600 hover:underline" @click="remove(u)">Delete</button>
                         </div>
                     </li>
                 </ul>

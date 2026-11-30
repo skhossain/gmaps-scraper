@@ -25,7 +25,7 @@ class UserManagementTest extends TestCase
         $this->actingAs($agent)->post('/users', ['username' => 'x123', 'password' => 'Secret-123', 'role' => 'user'])->assertForbidden();
 
         $admin = $this->make('boss', 'admin');
-        $this->actingAs($admin)->get('/users')->assertInertia(fn (Assert $p) => $p->component('Users/Index')->has('users', 2)->has('permissions', 16));
+        $this->actingAs($admin)->get('/users')->assertInertia(fn (Assert $p) => $p->component('Users/Index')->has('users', 2)->has('permissions', 17));
         $this->actingAs($admin)->get('/logs')->assertInertia(fn (Assert $p) => $p->component('Logs/Index'));
     }
 
@@ -49,22 +49,24 @@ class UserManagementTest extends TestCase
             ->assertSessionHasErrors('username');
     }
 
-    public function test_manager_cannot_create_admin_or_grant_what_they_lack(): void
+    /** Only an admin gives or changes permissions; a manager may only add users without any. */
+    public function test_only_an_admin_gives_or_changes_permissions(): void
     {
         $manager = $this->make('manager', 'user', ['users.manage', 'crm.view']);
         $this->actingAs($manager)->post('/users', ['username' => 'evil', 'password' => 'Temp-1234', 'role' => 'admin'])->assertForbidden();
-        $this->actingAs($manager)->post('/users', ['username' => 'evil', 'password' => 'Temp-1234', 'role' => 'user', 'permissions' => ['bulk.send']])
-            ->assertSessionHasErrors('permissions');
-        $this->actingAs($manager)->post('/users', ['username' => 'okay', 'password' => 'Temp-1234', 'role' => 'user', 'permissions' => ['crm.view']])
-            ->assertSessionHasNoErrors();
-    }
+        // not even a permission the manager has
+        $this->actingAs($manager)->post('/users', ['username' => 'evil', 'password' => 'Temp-1234', 'role' => 'user', 'permissions' => ['crm.view']])->assertForbidden();
+        $this->actingAs($manager)->post('/users', ['username' => 'okay', 'password' => 'Temp-1234', 'role' => 'user', 'permissions' => []])->assertSessionHasNoErrors();
+        $new = User::where('username', 'okay')->first();
+        $this->assertSame([], $new->permissions);
 
-    public function test_manager_cannot_raise_own_permissions(): void
-    {
-        $manager = $this->make('manager', 'user', ['users.manage']);
-        $this->actingAs($manager)->put("/users/{$manager->id}/access", ['role' => 'user', 'permissions' => ['users.manage', 'bulk.send']])
-            ->assertSessionHasErrors('permissions');
-        $this->assertSame(['users.manage'], $manager->fresh()->permissions);
+        $this->actingAs($manager)->put("/users/{$new->id}/access", ['role' => 'user', 'permissions' => ['crm.view']])->assertForbidden();
+        $this->actingAs($manager)->put("/users/{$manager->id}/access", ['role' => 'user', 'permissions' => ['users.manage', 'whatsapp.paid']])->assertForbidden();
+        $this->assertSame(['users.manage', 'crm.view'], $manager->fresh()->permissions);
+
+        $admin = $this->make('boss', 'admin');
+        $this->actingAs($admin)->put("/users/{$new->id}/access", ['role' => 'user', 'permissions' => ['inbox.send', 'whatsapp.paid', 'calls.make']])->assertSessionHasNoErrors();
+        $this->assertSame(['inbox.send', 'whatsapp.paid', 'calls.make'], $new->fresh()->permissions);
     }
 
     public function test_access_change_is_logged_with_added_and_removed(): void

@@ -10,6 +10,8 @@ import { startCall, callState } from '@/lib/calls';
 
 const props = defineProps({ configured: Boolean, open: String });
 const { can } = useAuth();
+// Paid WhatsApp messages (templates, anything outside the free 24-hour window) need their own permission.
+const canPaid = computed(() => can('whatsapp.paid'));
 
 /* ---------- conversation list ---------- */
 const convs = ref([]);
@@ -47,7 +49,7 @@ async function openConversation(waId) {
         messages.value = d.messages;
         hasOlder.value = d.messages.length >= 50;
         forceTemplate.value = false;
-        if (!conv.value.window_open) loadTemplates();
+        if (!conv.value.window_open && canPaid.value) loadTemplates();
         sendError.value = '';
         await nextTick();
         scrollDown();
@@ -113,7 +115,7 @@ const sending = ref(false);
 const sendError = ref('');
 const forceTemplate = ref(false);
 const useTemplate = computed(() => !conv.value?.window_open || forceTemplate.value);
-watch(useTemplate, (v) => v && conv.value && loadTemplates());
+watch(useTemplate, (v) => v && conv.value && canPaid.value && loadTemplates());
 
 function appendMessage(m) {
     if (!messages.value.some((x) => x.id === m.id)) messages.value.push(m);
@@ -271,7 +273,7 @@ async function setCalling(enabled) {
             <section class="flex h-[calc(100dvh-9.5rem)] flex-col rounded-xl border border-slate-200 bg-white" :class="{ 'max-lg:hidden': viewing }">
                 <div class="flex items-center gap-1 border-b border-slate-100 p-2">
                     <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }}</button>
-                    <button v-if="can('inbox.send')" class="btn-primary shrink-0" @click="newChat">+ New</button>
+                    <button v-if="canPaid" class="btn-primary shrink-0" title="A new chat starts with a template (a paid message)" @click="newChat">+ New</button>
                 </div>
                 <div v-if="tab === 'calls'" class="min-h-0 flex-1 overflow-y-auto">
                     <div v-if="can('settings.manage')" class="m-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
@@ -305,6 +307,7 @@ async function setCalling(enabled) {
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
                 <input v-if="tab === 'chats'" v-model="search" type="search" class="input m-2 w-auto" placeholder="Search name or number" @input="onSearch" />
+                <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">No conversations yet. Messages customers send to your WhatsApp number appear here.</p>
                 <ul v-if="tab === 'chats'" class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
                     <li v-for="c in convs" :key="c.wa_id">
                         <button class="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-slate-50" :class="{ 'bg-brand-50': c.wa_id === current }" @click="openConversation(c.wa_id)">
@@ -322,7 +325,6 @@ async function setCalling(enabled) {
                         </button>
                     </li>
                 </ul>
-                <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">No conversations yet. Messages customers send to your WhatsApp number appear here.</p>
             </section>
 
             <!-- one conversation -->
@@ -342,8 +344,8 @@ async function setCalling(enabled) {
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
                     <p class="border-b px-3 py-1.5 text-xs" :class="conv.window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'">
-                        <template v-if="conv.window_open">Normal messages allowed until {{ formatTime(windowUntil) }} (24-hour window).</template>
-                        <template v-else>The customer has not written in the last 24 hours: only approved templates can be sent.</template>
+                        <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.</template>
+                        <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
                     <div ref="thread" class="min-h-0 flex-1 overflow-y-auto bg-[#efeae2] px-3 py-3">
                         <div v-if="hasOlder" class="mb-2 text-center"><button class="rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-600 shadow" @click="loadOlder">Load older messages</button></div>
@@ -373,6 +375,10 @@ async function setCalling(enabled) {
                             <textarea v-model="text" rows="1" maxlength="4096" class="input max-h-40 min-h-[2.75rem] resize-none" placeholder="Type a message" @keydown="onKey"></textarea>
                             <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="sending || !text.trim()" @click="sendText">Send</button>
                         </div>
+                        <p v-else-if="!canPaid" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                            The free 24-hour window is closed, so a message now would be a paid template. You do not have permission for paid
+                            messages: wait for the customer to write, or ask an admin.
+                        </p>
                         <div v-else class="space-y-2">
                             <div class="flex flex-wrap items-center gap-2">
                                 <select v-model="tplIndex" class="input min-w-0 flex-1" @change="pickTemplate">
@@ -388,7 +394,7 @@ async function setCalling(enabled) {
                         </div>
                         <div class="mt-1 flex items-center justify-between text-xs">
                             <span class="text-red-600">{{ sendError }}</span>
-                            <button v-if="conv.window_open" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
+                            <button v-if="conv.window_open && canPaid" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
                         </div>
                     </div>
                 </template>

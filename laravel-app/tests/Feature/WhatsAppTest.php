@@ -142,7 +142,14 @@ class WhatsAppTest extends TestCase
         $viewer = $this->user(['inbox.view']);
         $this->actingAs($viewer)->postJson('/api/inbox/8801712345678/messages', ['text' => 'x'])->assertForbidden();
 
-        $agent = $this->user(['inbox.view', 'inbox.send']);
+        // Free replies only: a template is a paid message.
+        $free = $this->user(['inbox.view', 'inbox.send']);
+        $this->actingAs($free)->postJson('/api/inbox/8801712345678/messages', ['template' => ['name' => 'offer_1', 'language' => 'bn']])
+            ->assertForbidden()->assertJsonPath('message', fn ($m) => str_contains($m, 'paid'));
+        $this->actingAs($free)->getJson('/api/whatsapp/templates')->assertForbidden();
+        Http::assertNothingSent();
+
+        $agent = $this->user(['inbox.view', 'inbox.send', 'whatsapp.paid']);
         $this->actingAs($agent)->postJson('/api/inbox/8801712345678/messages', ['template' => ['name' => 'offer_1', 'language' => 'bn', 'params' => ["Rahim\nTiles"], 'preview' => 'Hello Rahim Tiles']])
             ->assertOk()->assertJsonPath('message.body', 'Hello Rahim Tiles');
         Http::assertSent(fn (HttpRequest $r) => $r['template']['name'] === 'offer_1' && $r['template']['components'][0]['parameters'][0]['text'] === 'Rahim Tiles');
@@ -154,7 +161,7 @@ class WhatsAppTest extends TestCase
     public function test_meta_errors_are_shown(): void
     {
         Http::fake(['graph.facebook.com/*' => Http::response(['error' => ['message' => 'Invalid OAuth access token', 'code' => 190]], 401)]);
-        $this->actingAs($this->user(['inbox.view', 'inbox.send']))
+        $this->actingAs($this->user(['inbox.view', 'inbox.send', 'whatsapp.paid']))
             ->postJson('/api/inbox/8801712345678/messages', ['template' => ['name' => 'x', 'language' => 'en']])
             ->assertStatus(502)->assertJsonPath('message', 'Invalid OAuth access token');
     }
@@ -219,6 +226,8 @@ class WhatsAppTest extends TestCase
         BulkRun::create(['mode' => 'text', 'text' => 'x', 'filters' => [], 'delay_ms' => 300, 'settings' => [], 'recipient_ids' => [1], 'total' => 1, 'status' => 'running']);
         $this->actingAs($admin)->postJson('/api/bulk/start', ['mode' => 'text', 'text' => 'Hi'])->assertJsonValidationErrors('mode');
         $this->actingAs($this->user(['inbox.send']))->postJson('/api/bulk/start', ['mode' => 'text', 'text' => 'Hi'])->assertForbidden();
+        // bulk alone is not enough: mass sending is paid
+        $this->actingAs($this->user(['bulk.send']))->postJson('/api/bulk/start', ['mode' => 'text', 'text' => 'Hi'])->assertForbidden();
     }
 
     public function test_long_bulk_runs_continue_in_slices(): void

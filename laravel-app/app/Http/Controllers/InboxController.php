@@ -92,6 +92,8 @@ class InboxController extends Controller
             'template.preview' => ['nullable', 'string', 'max:4000'],
         ]);
         if (! empty($data['template'])) {
+            // Templates are what Meta charges for; a text reply inside the 24-hour window is free (checked in Inbox).
+            abort_unless($request->user()->hasPermission('whatsapp.paid'), 403, 'Sending a template is a paid message: you do not have permission for paid WhatsApp messages. Ask an admin.');
             $t = $data['template'];
             $m = $this->inbox->sendTemplate($request->user(), $waId, $t['name'], $t['language'], $t['params'] ?? [], $t['preview'] ?? null);
             Audit::log('wa.template', ['wa', $waId], ['template' => $t['name'], 'messageId' => $m->id]);

@@ -46,6 +46,13 @@ export async function enablePush(fromClick = false) {
 async function enableNative(fromClick) {
     const P = window.Capacitor?.Plugins?.PushNotifications;
     if (!P) return;
+    // An app built without Firebase (no google-services.json) would crash on register(): skip push there.
+    const s = await window.Capacitor?.Plugins?.CallAlerts?.status().catch(() => null);
+    if (s && s.push === false) {
+        alertsNeeded.value = false;
+        if (fromClick) throw new Error('This app was built without Firebase (google-services.json), so notifications and the call screen are off.');
+        return;
+    }
     let perm = await P.checkPermissions();
     if (perm.receive === 'prompt' && !fromClick) { alertsNeeded.value = true; return; }
     if (perm.receive !== 'granted') perm = await P.requestPermissions();
