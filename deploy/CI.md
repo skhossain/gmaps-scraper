@@ -7,6 +7,23 @@
 
 The pipeline takes a few minutes. Locally the same tests run with `php artisan test`.
 
+## vendor/ is in git
+
+The PHP packages (`vendor/`) are committed, so the server needs no Composer: `deploy.sh` only pulls and runs
+`php artisan package:discover`. CI tests the committed `vendor/` as it is and fails if it does not match
+`composer.lock`. So whenever packages change:
+
+```bash
+composer require some/package        # or: composer update ...
+composer install                     # with dev packages, as CI and the tests expect
+git add composer.json composer.lock vendor
+git ls-files --others --ignored --exclude-standard vendor   # must print nothing (no vendor file hidden by .gitignore)
+git commit -m "Update packages"
+```
+
+Keep `.gitignore` rules for folders anchored with a leading `/` (e.g. `/data/`): an unanchored `data/` also matches
+folders inside vendor packages and silently leaves those files out of the commit.
+
 ## GitLab settings (once, in the GitLab project `sk_hossain/gmaps-scraper`)
 
 1. **Settings → Merge requests → Merge checks**: tick **"Pipelines must succeed"**. Save.

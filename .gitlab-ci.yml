@@ -49,12 +49,7 @@ test:
     DB_PORT: "5432"
     DB_USERNAME: probal_crm
     DB_PASSWORD: probal_crm
-    COMPOSER_CACHE_DIR: $CI_PROJECT_DIR/.composer-cache
     COMPOSER_ALLOW_SUPERUSER: "1"
-  cache:
-    key:
-      files: [composer.lock]
-    paths: [.composer-cache/]
   before_script:
     - apt-get update -qq
     - apt-get install -y -qq --no-install-recommends libpq-dev libzip-dev unzip git postgresql-common > /dev/null
@@ -65,7 +60,15 @@ test:
     - pg_dump --version
     - docker-php-ext-install -j"$(nproc)" pdo_pgsql zip > /dev/null
     - curl -sSf https://getcomposer.org/installer | php -- --2 --install-dir=/usr/local/bin --filename=composer --quiet
-    - composer install --no-interaction --no-progress --prefer-dist
+    # vendor/ is committed and the server runs exactly those files (no Composer there), so test them as they are:
+    # only check that they match composer.lock, never install over them.
+    - |
+      out=$(composer install --dry-run --no-interaction 2>&1)
+      if ! echo "$out" | grep -q "Nothing to install, update or remove"; then
+        echo "$out"
+        echo "vendor/ does not match composer.lock: run 'composer install' locally and commit vendor/ (see deploy/CI.md)."
+        exit 1
+      fi
     - cp .env.example .env
     - php artisan key:generate
   script:

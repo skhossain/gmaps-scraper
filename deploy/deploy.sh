@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Updates the CRM on the server after new code is pushed:   cd /var/www/crm && bash deploy/deploy.sh
 # Safe to run again. Stops at the first error (set -e), leaving the running version in place.
+# PHP packages (vendor/) come from git, so the server needs no Composer.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== Pull the new code"
 git pull --ff-only
 
-echo "== PHP and JavaScript dependencies, build the pages"
-composer install --no-dev --optimize-autoloader --no-interaction
+echo "== Laravel's package list (vendor/ may have changed), JavaScript dependencies, build the pages"
+php artisan package:discover
 npm ci
 npm run build
 (cd collector-worker && npm ci --omit=dev)

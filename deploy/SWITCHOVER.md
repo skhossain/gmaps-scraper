@@ -15,7 +15,7 @@ Commands are for Ubuntu 24.04. The live domain is `datacollec.probaldip.com` (be
 ```bash
 sudo apt install nginx postgresql postgresql-client \
   php8.4-fpm php8.4-cli php8.4-pgsql php8.4-mbstring php8.4-xml php8.4-curl php8.4-zip php8.4-bcmath php8.4-intl
-# Composer: https://getcomposer.org/download/   Node 20+ and PM2 are already there for the old app.
+# No Composer needed: the PHP packages (vendor/) are in git.   Node 20+ and PM2 are already there for the old app.
 ```
 
 Database:
@@ -32,7 +32,7 @@ git clone -b dev git@github.com:skhossain/gmaps-scraper.git /var/www/crm   # the
 cd /var/www/crm
 cp deploy/env.production.example .env        # fill in: DB_PASSWORD, WhatsApp (copy from /var/www/gmaps-scraper/.env), R2, Reverb keys
 php artisan key:generate
-composer install --no-dev --optimize-autoloader
+php artisan package:discover                 # vendor/ comes from git, no composer install
 npm ci && npm run build
 (cd collector-worker && npm ci --omit=dev && npx puppeteer browsers install chrome)
 php artisan migrate --force

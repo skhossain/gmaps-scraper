@@ -20,10 +20,10 @@ cannot do well). Laravel queues collector jobs and the worker writes businesses 
 
 ## Local setup
 
-Needs PHP 8.3+, Composer, PostgreSQL 14+ (with the `pg_trgm` extension, part of the standard package).
+Needs PHP 8.3+, PostgreSQL 14+ (with the `pg_trgm` extension, part of the standard package). The PHP packages
+(`vendor/`) are in git, so Composer is only needed to add or update packages (then commit `vendor/`, see `deploy/CI.md`).
 
 ```bash
-composer install
 cp .env.example .env && php artisan key:generate
 # create the database (as the postgres superuser), then put the same values in .env (DB_*)
 #   CREATE ROLE crm LOGIN PASSWORD '...';
