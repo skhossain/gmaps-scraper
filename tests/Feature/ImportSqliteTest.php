@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 use PDO;
 use Tests\TestCase;
@@ -43,6 +44,13 @@ class ImportSqliteTest extends TestCase
         SQL);
     }
 
+    /** Runs the import. When the exit code is not the expected one, the failure shows what the command printed. */
+    private function import(array $options = [], int $expect = 0): void
+    {
+        $code = Artisan::call('crm:import-sqlite', ['file' => $this->file] + $options);
+        $this->assertSame($expect, $code, "crm:import-sqlite printed:\n".Artisan::output());
+    }
+
     protected function tearDown(): void
     {
         @unlink($this->file);
@@ -51,13 +59,13 @@ class ImportSqliteTest extends TestCase
 
     public function test_dry_run_changes_nothing(): void
     {
-        $this->artisan('crm:import-sqlite', ['file' => $this->file, '--dry-run' => true])->assertSuccessful();
+        $this->import(['--dry-run' => true]);
         $this->assertSame(0, Business::count());
     }
 
     public function test_import_keeps_ids_text_times_and_skips_orphans(): void
     {
-        $this->artisan('crm:import-sqlite', ['file' => $this->file, '--temp-password' => 'Temp-Pass-1'])->assertSuccessful();
+        $this->import(['--temp-password' => 'Temp-Pass-1']);
 
         $b = Business::find(5);
         $this->assertSame('রহিম টাইলস', $b->name);
@@ -83,9 +91,9 @@ class ImportSqliteTest extends TestCase
 
     public function test_refuses_to_overwrite_without_fresh(): void
     {
-        $this->artisan('crm:import-sqlite', ['file' => $this->file])->assertSuccessful();
-        $this->artisan('crm:import-sqlite', ['file' => $this->file])->assertFailed();
-        $this->artisan('crm:import-sqlite', ['file' => $this->file, '--fresh' => true, '--no-interaction' => true])->assertSuccessful();
+        $this->import();
+        $this->import(expect: 1); // PostgreSQL already has data
+        $this->import(['--fresh' => true, '--no-interaction' => true]);
         $this->assertSame(2, Business::count());
     }
 }
