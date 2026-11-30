@@ -29,7 +29,7 @@ Thumbs.db
 node_modules/
 .playwright-mcp/
 # SQLite files (old app data, imports, backups)
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm
