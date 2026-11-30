@@ -1,0 +1,17 @@
+{
+  "name": "crm-collector-worker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Runs the Google Maps collector runs that the Laravel app queues in PostgreSQL (table scrape_runs).",
+  "main": "worker.js",
+  "scripts": {
+    "start": "node worker.js"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "puppeteer": "25.12.0"
+  }
+}

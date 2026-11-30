@@ -1,0 +1,112 @@
+# Moving from the old Express app to the Laravel app
+
+The old app runs on the server in **`/var/www/gmaps-scraper`** (PM2 name `gmaps-scraper`, SQLite in
+`/var/www/gmaps-scraper/data/businesses.db`). It keeps running until the very last step, and no step here changes it.
+If something goes wrong, you switch back (see **Rollback**).
+
+The new app goes into a **separate folder, `/var/www/crm`**. Important: the old app's files have been deleted from
+the git repository, so **never run `git pull` in `/var/www/gmaps-scraper`** once that deletion has been pushed:
+it would delete the running old app. Use `/var/www/crm` for everything new.
+
+Commands are for Ubuntu 24.04. Replace `crm.example.com` with your domain and the paths if yours differ.
+
+## A. Prepare the server (once)
+
+```bash
+sudo apt install nginx postgresql postgresql-client \
+  php8.4-fpm php8.4-cli php8.4-pgsql php8.4-mbstring php8.4-xml php8.4-curl php8.4-zip php8.4-bcmath php8.4-intl
+# Composer: https://getcomposer.org/download/   Node 20+ and PM2 are already there for the old app.
+```
+
+Database:
+
+```bash
+sudo -u postgres psql -c "CREATE ROLE crm LOGIN PASSWORD 'choose-a-strong-password';"
+sudo -u postgres psql -c "CREATE DATABASE crm OWNER crm;"
+```
+
+## B. Install the new app next to the old one
+
+```bash
+git clone git@github.com:skhossain/gmaps-scraper.git /var/www/crm   # a new folder: the old app is untouched
+cd /var/www/crm/laravel-app
+cp deploy/env.production.example .env        # fill in: DB_PASSWORD, WhatsApp (copy from /var/www/gmaps-scraper/.env), R2, Reverb keys
+php artisan key:generate
+composer install --no-dev --optimize-autoloader
+npm ci && npm run build
+(cd collector-worker && npm ci --omit=dev && npx puppeteer browsers install chrome)
+php artisan migrate --force
+php artisan optimize
+sudo chown -R www-data:www-data storage bootstrap/cache
+```
+
+nginx: copy `deploy/nginx.conf` (it is commented). **Test first on a second name**, e.g. `new.crm.example.com`, so
+the old app stays on the real domain: `certbot --nginx -d new.crm.example.com`.
+For that test, `APP_URL` and `VITE_REVERB_HOST` must be the test name (then `npm run build` and `php artisan optimize`).
+
+## C. Trial run with a copy of the live data (changes nothing in the old app)
+
+```bash
+cd /var/www/gmaps-scraper        # the old app's folder (it has better-sqlite3 installed)
+node -e "require('better-sqlite3')('data/businesses.db').backup('/tmp/live-copy.db').then(()=>console.log('done'))"
+cd /var/www/crm/laravel-app
+php artisan crm:import-sqlite /tmp/live-copy.db --dry-run         # read the table it prints
+php artisan crm:import-sqlite /tmp/live-copy.db --fresh --temp-password='Temp-Pass-2026'
+pm2 start ecosystem.config.cjs
+```
+
+Check on the test name: sign in (you are asked for a new password), Collector list and a small search, CRM,
+Templates, Users, Activity log, Settings → "Back up now" (needs R2). The inbox stays empty: Meta still sends
+WhatsApp to the old app. Fix anything now; you can repeat the import as often as you like (`--fresh`).
+
+## D. Switch-over (about 15–30 minutes; pick a quiet time)
+
+1. Tell the users. Stop the old app: `pm2 stop gmaps-scraper`.
+   From now on WhatsApp webhooks fail; Meta keeps retrying them for a while, so keep this window short.
+2. Final copy and import:
+   ```bash
+   cd /var/www/gmaps-scraper
+   node -e "require('better-sqlite3')('data/businesses.db').backup('/tmp/final-copy.db').then(()=>console.log('done'))"
+   cd /var/www/crm/laravel-app
+   php artisan crm:import-sqlite /tmp/final-copy.db --fresh --temp-password='<tell users this>' --no-interaction
+   ```
+3. nginx: point the real domain `crm.example.com` at `laravel-app/public` (the `server_name` in `deploy/nginx.conf`),
+   set `APP_URL` / `VITE_REVERB_HOST` back to the real domain, `npm run build && php artisan optimize`,
+   `nginx -t && systemctl reload nginx`.
+4. Meta → your app → WhatsApp → Configuration → Webhook: URL `https://crm.example.com/webhooks/whatsapp`,
+   the same verify token (`WHATSAPP_VERIFY_TOKEN`), subscribe **messages** and **calls**.
+   (If the URL is the same as before, only the fields need checking.)
+5. `pm2 reload ecosystem.config.cjs && pm2 save && pm2 startup` (the last one prints a command to run once,
+   so everything starts again after a reboot).
+6. Inbox → Calls tab → "Enable calling". Send the number a WhatsApp message and call it from a phone: it should
+   ring in the app.
+7. Every user signs in with the temporary password and picks their own. On each phone: "Enable alerts".
+
+## Rollback (if something is wrong after the switch)
+
+```bash
+pm2 stop ecosystem.config.cjs            # new app's background processes
+# nginx: point crm.example.com back to the old app (proxy to 127.0.0.1:3000), reload nginx
+pm2 start gmaps-scraper
+```
+
+Set the Meta webhook URL back if you changed it. The old app continues with its own SQLite data; anything done
+in the new app in the meantime is not in it.
+
+## After a week without problems
+
+```bash
+pm2 delete gmaps-scraper && pm2 save
+```
+
+Keep `/var/www/gmaps-scraper/data/businesses.db` as an archive (or upload a copy to R2), then the old folder can go. The new app's database backups and call
+recordings are in R2 under `R2_PREFIX` (`crm/backups/`, `crm/recordings/`).
+
+## Restoring the new app from an R2 backup
+
+```bash
+pm2 stop ecosystem.config.cjs && php artisan down
+php artisan crm:backup-restore --list
+php artisan crm:backup-restore                    # newest; or --key=<one from the list>
+php artisan migrate --force && php artisan up && pm2 start ecosystem.config.cjs
+```
