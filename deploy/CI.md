@@ -1,0 +1,38 @@
+# Tests before merging into main (GitLab CI)
+
+`.gitlab-ci.yml` runs on every push and every merge request in GitLab:
+
+1. **build**: `npm ci && npm run build` (the Vue pages) and a syntax check of the collector worker.
+2. **test**: all PHPUnit tests (`php artisan test`) on PHP 8.4 with a PostgreSQL 16 database, using the built pages.
+
+The pipeline takes a few minutes. Locally the same tests run with `php artisan test`.
+
+## GitLab settings (once, in the GitLab project `sk_hossain/gmaps-scraper`)
+
+1. **Settings → Merge requests → Merge checks**: tick **"Pipelines must succeed"**. Save.
+   A merge request into main can then only be merged when the build and all tests passed.
+2. **Settings → Repository → Protected branches → main**:
+   **Allowed to merge: Maintainers**, **Allowed to push and merge: No one**.
+   Without this, someone could push straight to main and skip the tests.
+3. **CI/CD minutes**: GitLab.com runs pipelines only after the account is verified (phone or card) on the first run;
+   GitLab shows a banner if that is needed.
+
+## Day-to-day
+
+- Work on `dev` (or a feature branch), push to GitHub as usual. The GitHub workflow copies it to GitLab, and GitLab
+  runs the pipeline.
+- To release: in GitLab, open a **merge request `dev` → `main`**. When the pipeline is green, Merge.
+
+## The GitHub → GitLab mirror and main
+
+The mirror (`.github/workflows/mirror-to-gitlab.yml`) copies every GitHub branch to GitLab. Once main is protected in
+GitLab, **do not push main on GitHub**: GitLab refuses it (the mirror run fails) because main only changes through
+merge requests. After a merge in GitLab, bring GitHub's main up to date:
+
+```bash
+git remote add gitlab git@gitlab.com:sk_hossain/gmaps-scraper.git   # once
+git fetch gitlab main
+git push origin gitlab/main:main
+```
+
+(The mirror then pushes the same commit back to GitLab, which changes nothing.)
