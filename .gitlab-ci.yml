@@ -1,16 +1,15 @@
-# GitLab CI: every push and every merge request builds the pages and runs all tests against PostgreSQL.
+# GitLab CI: every merge request builds the pages and runs all tests against PostgreSQL before it can be merged.
 # Merging into main is blocked until this pipeline passes. That is a GitLab project setting (see deploy/CI.md):
 #   Settings → Merge requests → Merge checks → "Pipelines must succeed"
 #   Settings → Repository → Protected branches → main: push "No one", merge "Maintainers"
 
+# Runs only for merge requests (before merging), not again on main after the merge or on plain branch pushes.
+# "Run pipeline" on the Build → Pipelines page still starts one by hand.
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    # a branch that has an open merge request is tested by the merge request pipeline (no double runs)
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
-      when: never
-    - if: $CI_COMMIT_BRANCH
-    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - when: never
 
 stages: [build, test]
 

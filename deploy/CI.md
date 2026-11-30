@@ -1,6 +1,6 @@
 # Tests before merging into main (GitLab CI)
 
-`.gitlab-ci.yml` runs on every push and every merge request in GitLab:
+`.gitlab-ci.yml` runs on every merge request in GitLab (not on plain pushes, and not again on main after the merge):
 
 1. **build**: `npm ci && npm run build` (the Vue pages) and a syntax check of the collector worker.
 2. **test**: all PHPUnit tests (`php artisan test`) on PHP 8.4 with a PostgreSQL 16 database, using the built pages.
@@ -36,8 +36,8 @@ folders inside vendor packages and silently leaves those files out of the commit
 
 ## Day-to-day
 
-- Work on `dev` (or a feature branch), push to GitHub as usual. The GitHub workflow copies it to GitLab, and GitLab
-  runs the pipeline.
+- Work on `dev` (or a feature branch), push to GitHub as usual. The GitHub workflow copies it to GitLab. Tests run
+  when a merge request is opened or updated (or by hand: Build → Pipelines → Run pipeline).
 - To release: in GitLab, open a **merge request `dev` → `main`**. When the pipeline is green, Merge.
 
 ## The GitHub → GitLab mirror and main
