@@ -25,6 +25,19 @@ sudo -u postgres psql -c "CREATE ROLE crm LOGIN PASSWORD 'choose-a-strong-passwo
 sudo -u postgres psql -c "CREATE DATABASE crm OWNER crm;"
 ```
 
+### Sharing the server with other projects
+
+Nothing here touches another project's data or processes:
+
+- **Redis**: not used (sessions, cache and queue are in PostgreSQL). Should it ever be, `.env` already gives this
+  app its own Redis databases (10, 11) and key prefix (`probal_crm_`).
+- **PostgreSQL**: its own role and database (`crm`).
+- **PM2**: all names start with `crm-`; `pm2 reload ecosystem.config.cjs` only touches these.
+- **Ports**: only Reverb listens, on `127.0.0.1:8080`. Check it is free first: `ss -ltnp | grep :8080`.
+  If not, pick another port in `.env` (`REVERB_SERVER_PORT` and `REVERB_PORT`) and in the 2 `proxy_pass` lines of
+  `deploy/nginx.conf`.
+- **nginx**: its own site file and `server_name`.
+
 ## B. Install the new app next to the old one
 
 ```bash

@@ -21,7 +21,7 @@ module.exports = {
             name: 'crm-reverb',
             script: 'artisan',
             interpreter: 'php',
-            args: 'reverb:start --host=127.0.0.1 --port=8080',
+            args: 'reverb:start --host=127.0.0.1', // port: REVERB_SERVER_PORT in .env (default 8080)
             cwd: __dirname,
             autorestart: true,
             kill_timeout: 10000,
