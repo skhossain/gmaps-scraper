@@ -57,7 +57,12 @@ test:
     paths: [.composer-cache/]
   before_script:
     - apt-get update -qq
-    - apt-get install -y -qq --no-install-recommends libpq-dev libzip-dev unzip git > /dev/null
+    - apt-get install -y -qq --no-install-recommends libpq-dev libzip-dev unzip git postgresql-common > /dev/null
+    # pg_dump for the backup tests. It must be at least the database's version (16); Debian's own is 15,
+    # so take 16 from PostgreSQL's official apt repository (the same version as the server).
+    - /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
+    - apt-get install -y -qq --no-install-recommends postgresql-client-16 > /dev/null
+    - pg_dump --version
     - docker-php-ext-install -j"$(nproc)" pdo_pgsql zip > /dev/null
     - curl -sSf https://getcomposer.org/installer | php -- --2 --install-dir=/usr/local/bin --filename=composer --quiet
     - composer install --no-interaction --no-progress --prefer-dist
