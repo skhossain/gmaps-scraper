@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Updates the CRM on the server after new code is pushed:   cd laravel-app && bash deploy/deploy.sh
+# Updates the CRM on the server after new code is pushed:   cd /var/www/crm && bash deploy/deploy.sh
 # Safe to run again. Stops at the first error (set -e), leaving the running version in place.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== Pull the new code"
-git -C .. pull --ff-only
+git pull --ff-only
 
 echo "== PHP and JavaScript dependencies, build the pages"
 composer install --no-dev --optimize-autoloader --no-interaction

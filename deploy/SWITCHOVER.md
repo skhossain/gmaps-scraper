@@ -28,8 +28,8 @@ sudo -u postgres psql -c "CREATE DATABASE crm OWNER crm;"
 ## B. Install the new app next to the old one
 
 ```bash
-git clone git@github.com:skhossain/gmaps-scraper.git /var/www/crm   # a new folder: the old app is untouched
-cd /var/www/crm/laravel-app
+git clone -b dev git@github.com:skhossain/gmaps-scraper.git /var/www/crm   # the new app (branch dev); a new folder: the old app is untouched
+cd /var/www/crm
 cp deploy/env.production.example .env        # fill in: DB_PASSWORD, WhatsApp (copy from /var/www/gmaps-scraper/.env), R2, Reverb keys
 php artisan key:generate
 composer install --no-dev --optimize-autoloader
@@ -49,7 +49,7 @@ For that test, `APP_URL` and `VITE_REVERB_HOST` must be the test name (then `npm
 ```bash
 cd /var/www/gmaps-scraper        # the old app's folder (it has better-sqlite3 installed)
 node -e "require('better-sqlite3')('data/businesses.db').backup('/tmp/live-copy.db').then(()=>console.log('done'))"
-cd /var/www/crm/laravel-app
+cd /var/www/crm
 php artisan crm:import-sqlite /tmp/live-copy.db --dry-run         # read the table it prints
 php artisan crm:import-sqlite /tmp/live-copy.db --fresh --temp-password='Temp-Pass-2026'
 pm2 start ecosystem.config.cjs
@@ -67,10 +67,10 @@ WhatsApp to the old app. Fix anything now; you can repeat the import as often as
    ```bash
    cd /var/www/gmaps-scraper
    node -e "require('better-sqlite3')('data/businesses.db').backup('/tmp/final-copy.db').then(()=>console.log('done'))"
-   cd /var/www/crm/laravel-app
+   cd /var/www/crm
    php artisan crm:import-sqlite /tmp/final-copy.db --fresh --temp-password='<tell users this>' --no-interaction
    ```
-3. nginx: point the real domain `datacollec.probaldip.com` at `laravel-app/public` (the `server_name` in `deploy/nginx.conf`),
+3. nginx: point the real domain `datacollec.probaldip.com` at `/var/www/crm/public` (the `server_name` in `deploy/nginx.conf`),
    set `APP_URL` / `VITE_REVERB_HOST` back to the real domain, `npm run build && php artisan optimize`,
    `nginx -t && systemctl reload nginx`.
 4. Meta → your app → WhatsApp → Configuration → Webhook: URL `https://datacollec.probaldip.com/webhooks/whatsapp`,
