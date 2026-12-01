@@ -3,6 +3,18 @@
 //   pm2 start ecosystem.config.cjs      first time        pm2 save && pm2 startup     start again after a reboot
 //   pm2 reload ecosystem.config.cjs     after a deploy    pm2 logs crm-queue           see what a process does
 //   pm2 status
+const fs = require('fs');
+const path = require('path');
+
+// Settings read from .env (only read here, never put into the processes' environment: Laravel reads .env itself,
+// and a copied value would win over a later change to .env).
+const dotenv = (() => { try { return fs.readFileSync(path.join(__dirname, '.env'), 'utf8'); } catch { return ''; } })();
+const env = (key, fallback) => (dotenv.match(new RegExp(`^${key}=["']?([^"'\\r\\n#]*)`, 'm')) || [])[1]?.trim() || fallback;
+
+// Reverb's own port on this server (127.0.0.1 only). Each project on the server needs a different one:
+// set REVERB_SERVER_PORT in .env, then `pm2 delete crm-reverb && pm2 start ecosystem.config.cjs --only crm-reverb`.
+const reverbPort = env('REVERB_SERVER_PORT', '8080');
+
 module.exports = {
     apps: [
         {
@@ -21,7 +33,7 @@ module.exports = {
             name: 'crm-reverb',
             script: 'artisan',
             interpreter: 'php',
-            args: 'reverb:start --host=127.0.0.1', // port: REVERB_SERVER_PORT in .env (default 8080)
+            args: `reverb:start --host=127.0.0.1 --port=${reverbPort}`, // REVERB_SERVER_PORT in .env
             cwd: __dirname,
             autorestart: true,
             kill_timeout: 10000,

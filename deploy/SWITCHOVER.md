@@ -33,9 +33,13 @@ Nothing here touches another project's data or processes:
   app its own Redis databases (10, 11) and key prefix (`probal_crm_`).
 - **PostgreSQL**: its own role and database (`crm`).
 - **PM2**: all names start with `crm-`; `pm2 reload ecosystem.config.cjs` only touches these.
-- **Ports**: only Reverb listens, on `127.0.0.1:8080`. Check it is free first: `ss -ltnp | grep :8080`.
-  If not, pick another port in `.env` (`REVERB_SERVER_PORT` and `REVERB_PORT`) and in the 2 `proxy_pass` lines of
-  `deploy/nginx.conf`.
+- **Ports**: two Reverb ports, both set in `.env` (each project on the server needs its own):
+  - `REVERB_SERVER_PORT` (+ the same in `REVERB_PORT`): where Reverb listens on `127.0.0.1`, default 8080. PM2 reads it
+    from `.env`. Check it is free first: `ss -ltnp | grep :8080`. Use the same port in the `proxy_pass` lines of
+    `deploy/nginx.conf`.
+  - `VITE_REVERB_PORT`: the public port browsers connect to. 443 goes through the normal site. For a port of its own,
+    enable the last server block in `deploy/nginx.conf` and open the port in the firewall. Behind Cloudflare only
+    443, 2053, 2083, 2087, 2096 and 8443 work. Run `npm run build` after changing it (it is compiled into the pages).
 - **nginx**: its own site file and `server_name`.
 
 ## B. Install the new app next to the old one
