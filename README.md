@@ -29,7 +29,7 @@ cp .env.example .env && php artisan key:generate
 #   CREATE ROLE crm LOGIN PASSWORD '...';
 #   CREATE DATABASE crm OWNER crm;
 php artisan migrate
-npm install && npm run build      # or `npm run dev` while working on the Vue pages
+npm ci && npm run build      # offline, from .npm-cache; or `npm run dev` while working on the Vue pages
 php artisan serve --port=8100     # http://localhost:8100
 ```
 
@@ -39,7 +39,7 @@ Starting a search on the Collector page only queues it (table `scrape_runs`). A 
 
 ```bash
 cd collector-worker
-npm install                          # on a server also: npx puppeteer browsers install chrome
+npm ci --omit=dev                    # offline; it uses the machine's Chrome/Chromium (or CHROME_PATH)
 node worker.js                       # keep it running (pm2 / systemd); `node worker.js --once` = one run, then exit
 ```
 

@@ -176,10 +176,10 @@ async function chromePath() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
   const bundled = await Promise.resolve().then(() => puppeteer.executablePath()).catch(() => null); // a Promise in Puppeteer 25
   if (bundled && fs.existsSync(bundled)) return bundled;
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser']) {
+  for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']) {
     if (fs.existsSync(p)) return p;
   }
-  throw new Error('No Chrome found. Run `npx puppeteer browsers install chrome` in collector-worker/, or set CHROME_PATH.');
+  throw new Error('No Chrome found. Install Chrome or Chromium on this machine (e.g. apt install chromium), or set CHROME_PATH.');
 }
 
 /** Scrapes one district/thana of a run. */

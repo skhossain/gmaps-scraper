@@ -17,12 +17,9 @@ stages: [build, test]
 build:
   stage: build
   image: node:24-bookworm-slim
-  cache:
-    key:
-      files: [package-lock.json]
-    paths: [.npm/]
   script:
-    - npm ci --cache .npm --prefer-offline --no-audit --no-fund
+    # offline, from the committed .npm-cache (.npmrc): fails if a package was changed without updating the cache
+    - npm ci
     - npm run build
     - node --check collector-worker/worker.js # the Google Maps worker at least parses
   artifacts:

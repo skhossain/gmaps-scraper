@@ -10,9 +10,9 @@ git pull --ff-only
 
 echo "== Laravel's package list (vendor/ may have changed), JavaScript dependencies, build the pages"
 php artisan package:discover
-npm ci
+npm ci                                          # offline: from .npm-cache in git (see .npmrc)
 npm run build
-(cd collector-worker && npm ci --omit=dev)
+(cd collector-worker && npm ci --omit=dev)        # offline too; uses the system Chrome (no download)
 
 echo "== Database changes"
 php artisan migrate --force

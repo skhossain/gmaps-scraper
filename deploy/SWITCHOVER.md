@@ -18,6 +18,12 @@ sudo apt install nginx postgresql postgresql-client \
 # No Composer needed: the PHP packages (vendor/) are in git.   Node 20+ and PM2 are already there for the old app.
 ```
 
+No internet is needed for the app's own packages either: `npm ci` installs from `.npm-cache/` in git (`.npmrc`
+sets `offline=true`), and Puppeteer does not download a Chrome. The Google Maps collector uses the server's Chrome:
+it looks for `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/snap/bin/chromium` … If none is installed,
+`sudo apt install chromium` (or Google Chrome's .deb), or point `CHROME_PATH` in `.env` at a Chrome that is already
+there, e.g. the old app's: `ls ~/.cache/puppeteer/chrome/*/chrome-linux64/chrome`.
+
 Database:
 
 ```bash
@@ -51,7 +57,7 @@ cp deploy/env.production.example .env        # fill in: DB_PASSWORD, WhatsApp (c
 php artisan key:generate
 php artisan package:discover                 # vendor/ comes from git, no composer install
 npm ci && npm run build
-(cd collector-worker && npm ci --omit=dev && npx puppeteer browsers install chrome)
+(cd collector-worker && npm ci --omit=dev)   # npm ci needs no internet: packages come from .npm-cache in git
 php artisan migrate --force
 php artisan optimize
 sudo chown -R www-data:www-data storage bootstrap/cache

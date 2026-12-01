@@ -24,6 +24,18 @@ git commit -m "Update packages"
 Keep `.gitignore` rules for folders anchored with a leading `/` (e.g. `/data/`): an unanchored `data/` also matches
 folders inside vendor packages and silently leaves those files out of the commit.
 
+## node_modules: offline from .npm-cache/
+
+`npm ci` (root and `collector-worker/`) installs from `.npm-cache/` in git, without internet (`.npmrc`: `cache`,
+`offline=true`). CI's build runs the same `npm ci`, so it fails if a package changed but the cache was not updated.
+When adding or updating a JavaScript package (needs internet once):
+
+```bash
+npm install some-package --offline=false            # also stores it in .npm-cache/
+(cd collector-worker && npm install some-package --offline=false)
+git add package.json package-lock.json .npm-cache   # (collector-worker/package*.json too)
+```
+
 ## GitLab settings (once, in the GitLab project `sk_hossain/gmaps-scraper`)
 
 1. **Settings → Merge requests → Merge checks**: tick **"Pipelines must succeed"**. Save.

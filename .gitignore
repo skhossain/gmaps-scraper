@@ -33,3 +33,7 @@ node_modules/
 *.db
 *.db-wal
 *.db-shm
+
+# npm's offline package cache is committed (npm ci needs no internet); not its logs
+/.npm-cache/_logs/
+/.npm-cache/_update-notifier-last-checked
