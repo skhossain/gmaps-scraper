@@ -33,8 +33,13 @@ When adding or updating a JavaScript package (needs internet once):
 ```bash
 npm install some-package --offline=false            # also stores it in .npm-cache/
 (cd collector-worker && npm install some-package --offline=false)
+node deploy/npm-cache-platforms.cjs                 # native binaries for the ARM64 server (and x86_64 PCs/CI)
 git add package.json package-lock.json .npm-cache   # (collector-worker/package*.json too)
 ```
+
+The server is **Linux ARM64**. npm only downloads the native binaries (rolldown, Tailwind oxide, lightningcss) for
+the machine it runs on, and an offline `npm ci` silently skips missing ones; the build then fails with
+"Cannot find native binding". `deploy/npm-cache-platforms.cjs` adds them for both platforms.
 
 ## GitLab settings (once, in the GitLab project `sk_hossain/gmaps-scraper`)
 
