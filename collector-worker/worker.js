@@ -341,7 +341,10 @@ async function main() {
       await sleep(10000); // e.g. database down: retry later
     }
   }
-  await pool.end();
+  // Close the pool, but never wait on it for long: a stuck connection must not keep the process alive until PM2's
+  // kill_timeout (90 s) sends SIGKILL. Exiting explicitly also stops any leftover timers/handles.
+  await Promise.race([pool.end().catch(() => {}), sleep(5000)]);
+  process.exit(0);
 }
 
 // pm2/systemd stop: finish the current listing, mark the run stopped, then exit.
