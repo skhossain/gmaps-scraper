@@ -19,34 +19,28 @@ sudo apt install nginx postgresql postgresql-client \
 ```
 
 No internet is needed for the app's own packages either: `npm ci` installs from `.npm-cache/` in git (`.npmrc`
-sets `offline=true`), and Puppeteer does not download a Chrome. The Google Maps collector uses a Chrome on the server.
+sets `offline=true`), and Puppeteer does not download a Chrome.
 
-**Chrome for the collector on the ARM64 server.** Google Chrome has no Linux ARM64 build, and the Chromium snap needs
-about 1 GB (gnome, mesa, cups snaps). Use **Chrome Headless Shell** instead (the browser engine only, ~283 MB, from
-Playwright's builds of Chrome for Testing). The collector finds it in `/opt` and starts it in Puppeteer's shell mode:
+**The collector's browser: Chrome Headless Shell, the only one it uses** (on every machine). It is the browser engine
+without desktop parts (~280 MB; the Chromium snap needs ~1 GB, and Google Chrome has no Linux ARM64 build). It goes in
+`collector-worker/chrome/` (not in git), installed once per machine by `collector-worker/install-browser.cjs`, which
+picks the x86_64 or ARM64 build. The server has no route to the download, so bring the zip from a PC:
 
 ```bash
-# on a PC (the server may not reach the download), then copy it over:
+# on a PC:
 curl -LO https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux-arm64/chrome-headless-shell-linux-arm64.zip
 scp chrome-headless-shell-linux-arm64.zip <user>@<server>:/tmp/
-# on the server:
+# on the server (system libraries it needs, ~20 MB):
 sudo apt install --no-install-recommends unzip libnss3 libnspr4 libglib2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
   libdbus-1-3 libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libexpat1 libxcb1 \
   libxkbcommon0 libudev1 libasound2t64
-sudo unzip -q /tmp/chrome-headless-shell-linux-arm64.zip -d /opt && rm /tmp/chrome-headless-shell-linux-arm64.zip
-/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell --version     # prints the version: it runs
-pm2 restart crm-collector    # its log: "Chrome: /opt/chrome-headless-shell-linux-arm64/chrome-headless-shell"
+node collector-worker/install-browser.cjs /tmp/chrome-headless-shell-linux-arm64.zip && rm /tmp/chrome-headless-shell-linux-arm64.zip
+collector-worker/chrome/chrome-headless-shell-linux-arm64/chrome-headless-shell --version     # it runs
+pm2 restart crm-collector    # its log: "Chrome: .../collector-worker/chrome/chrome-headless-shell-linux-arm64/..."
 ```
 
-Any other Chrome also works: `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/snap/bin/chromium`, or `CHROME_PATH`
-in `.env`.
-
-Database:
-
-```bash
-sudo -u postgres psql -c "CREATE ROLE crm LOGIN PASSWORD 'choose-a-strong-password';"
-sudo -u postgres psql -c "CREATE DATABASE crm OWNER crm;"
-```
+On a PC with internet it is just `node collector-worker/install-browser.cjs`. To change the version, edit `VERSION`
+in that file and run it again on each machine.
 
 ### Sharing the server with other projects
 

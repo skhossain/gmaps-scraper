@@ -37,3 +37,6 @@ node_modules/
 # npm's offline package cache is committed (npm ci needs no internet); not its logs
 /.npm-cache/_logs/
 /.npm-cache/_update-notifier-last-checked
+
+# the collector's browser (node collector-worker/install-browser.cjs), ~280 MB per machine
+/collector-worker/chrome/

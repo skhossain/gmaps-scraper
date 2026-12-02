@@ -39,7 +39,8 @@ Starting a search on the Collector page only queues it (table `scrape_runs`). A 
 
 ```bash
 cd collector-worker
-npm ci --omit=dev                    # offline; it uses the machine's Chrome/Chromium (or CHROME_PATH)
+npm ci --omit=dev                    # offline
+node install-browser.cjs             # once: its browser, Chrome Headless Shell, into collector-worker/chrome/
 node worker.js                       # keep it running (pm2 / systemd); `node worker.js --once` = one run, then exit
 ```
 

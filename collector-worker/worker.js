@@ -8,8 +8,8 @@
 //   node worker.js --once     run the queued run (if any) and exit
 //
 // Settings come from ../.env (the Laravel app's DB_* values) unless set in the environment.
-//   CHROME_PATH   browser to use (default: Puppeteer's own Chrome, then /usr/bin/google-chrome)
-//   HEADFUL=1     show the browser window   NICE=15   CPU priority (0-19, higher = yields to other work)
+//   CHROME_PATH   where Chrome Headless Shell is (default: collector-worker/chrome/, see install-browser.cjs)
+//   NICE=15       CPU priority (0-19, higher = yields to other work)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -172,16 +172,13 @@ async function insertBusiness(b) {
   return rowCount > 0;
 }
 
+// The collector's only browser: Chrome Headless Shell in collector-worker/chrome/ (node install-browser.cjs).
 async function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const bundled = await Promise.resolve().then(() => puppeteer.executablePath()).catch(() => null); // a Promise in Puppeteer 25
-  if (bundled && fs.existsSync(bundled)) return bundled;
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
-    // Chrome Headless Shell unpacked into /opt (see deploy/SWITCHOVER.md): much smaller than the Chromium snap
-    '/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell', '/opt/chrome-headless-shell-linux64/chrome-headless-shell']) {
-    if (fs.existsSync(p)) return p;
-  }
-  throw new Error('No Chrome found. Install Chrome or Chromium on this machine (e.g. apt install chromium), or set CHROME_PATH.');
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH; // another place for the same browser
+  const platform = { x64: 'linux64', arm64: 'linux-arm64' }[process.arch];
+  const exe = path.join(__dirname, 'chrome', `chrome-headless-shell-${platform}`, 'chrome-headless-shell');
+  if (platform && fs.existsSync(exe)) return exe;
+  throw new Error('Chrome Headless Shell is not installed. Run: node collector-worker/install-browser.cjs (see that file).');
 }
 
 /** Scrapes one district/thana of a run. */
@@ -195,8 +192,7 @@ async function scrapeLocation(run, { district, thana }) {
     const exe = await chromePath();
     browser = await puppeteer.launch({
       executablePath: exe,
-      // Chrome Headless Shell (a small, browser-only build, e.g. on the ARM64 server) runs in Puppeteer's "shell" mode.
-      headless: process.env.HEADFUL ? false : /headless[-_]shell/.test(exe) ? 'shell' : true,
+      headless: 'shell', // Chrome Headless Shell: Puppeteer's "shell" mode (plain --headless)
       args: [
         '--no-sandbox', '--disable-setuid-sandbox', '--lang=en-US',
         // Cut Chromium's CPU/RAM use: no GPU, no extensions, no background work, small /dev/shm friendly
