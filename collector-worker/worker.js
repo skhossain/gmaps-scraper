@@ -176,7 +176,9 @@ async function chromePath() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
   const bundled = await Promise.resolve().then(() => puppeteer.executablePath()).catch(() => null); // a Promise in Puppeteer 25
   if (bundled && fs.existsSync(bundled)) return bundled;
-  for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium']) {
+  for (const p of ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
+    // Chrome Headless Shell unpacked into /opt (see deploy/SWITCHOVER.md): much smaller than the Chromium snap
+    '/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell', '/opt/chrome-headless-shell-linux64/chrome-headless-shell']) {
     if (fs.existsSync(p)) return p;
   }
   throw new Error('No Chrome found. Install Chrome or Chromium on this machine (e.g. apt install chromium), or set CHROME_PATH.');
@@ -190,9 +192,11 @@ async function scrapeLocation(run, { district, thana }) {
   let browser;
   try {
     await run.log(`Starting: "${run.business_type}" in ${where} | delay ${run.delay}s | max ${run.max_results} listings`);
+    const exe = await chromePath();
     browser = await puppeteer.launch({
-      executablePath: await chromePath(),
-      headless: !process.env.HEADFUL,
+      executablePath: exe,
+      // Chrome Headless Shell (a small, browser-only build, e.g. on the ARM64 server) runs in Puppeteer's "shell" mode.
+      headless: process.env.HEADFUL ? false : /headless[-_]shell/.test(exe) ? 'shell' : true,
       args: [
         '--no-sandbox', '--disable-setuid-sandbox', '--lang=en-US',
         // Cut Chromium's CPU/RAM use: no GPU, no extensions, no background work, small /dev/shm friendly

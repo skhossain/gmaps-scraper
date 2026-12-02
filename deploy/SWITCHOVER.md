@@ -19,10 +19,27 @@ sudo apt install nginx postgresql postgresql-client \
 ```
 
 No internet is needed for the app's own packages either: `npm ci` installs from `.npm-cache/` in git (`.npmrc`
-sets `offline=true`), and Puppeteer does not download a Chrome. The Google Maps collector uses the server's Chrome:
-it looks for `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/snap/bin/chromium` … If none is installed,
-`sudo apt install chromium` (or Google Chrome's .deb), or point `CHROME_PATH` in `.env` at a Chrome that is already
-there, e.g. the old app's: `ls ~/.cache/puppeteer/chrome/*/chrome-linux64/chrome`.
+sets `offline=true`), and Puppeteer does not download a Chrome. The Google Maps collector uses a Chrome on the server.
+
+**Chrome for the collector on the ARM64 server.** Google Chrome has no Linux ARM64 build, and the Chromium snap needs
+about 1 GB (gnome, mesa, cups snaps). Use **Chrome Headless Shell** instead (the browser engine only, ~283 MB, from
+Playwright's builds of Chrome for Testing). The collector finds it in `/opt` and starts it in Puppeteer's shell mode:
+
+```bash
+# on a PC (the server may not reach the download), then copy it over:
+curl -LO https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux-arm64/chrome-headless-shell-linux-arm64.zip
+scp chrome-headless-shell-linux-arm64.zip <user>@<server>:/tmp/
+# on the server:
+sudo apt install --no-install-recommends unzip libnss3 libnspr4 libglib2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+  libdbus-1-3 libx11-6 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libgbm1 libexpat1 libxcb1 \
+  libxkbcommon0 libudev1 libasound2t64
+sudo unzip -q /tmp/chrome-headless-shell-linux-arm64.zip -d /opt && rm /tmp/chrome-headless-shell-linux-arm64.zip
+/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell --version     # prints the version: it runs
+pm2 restart crm-collector    # its log: "Chrome: /opt/chrome-headless-shell-linux-arm64/chrome-headless-shell"
+```
+
+Any other Chrome also works: `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/snap/bin/chromium`, or `CHROME_PATH`
+in `.env`.
 
 Database:
 
