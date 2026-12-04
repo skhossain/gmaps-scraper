@@ -21,7 +21,17 @@ class AppSettings
             'minDelay' => self::minDelay($s),
             'company' => $s['company'] ?? '',  // {company} in templates
             'contact' => $s['contact'] ?? '',  // {contact} in templates
+            'freeEntryWindow' => self::freeEntryWindow($s),
         ];
+    }
+
+    /**
+     * Meta's "free entry point" window: a customer who messaged us from a Click-to-WhatsApp ad and got our reply within
+     * 24 hours can be sent templates free for up to 7 days. Admin on/off (default on).
+     */
+    public static function freeEntryWindow(?array $s = null): bool
+    {
+        return (($s ?? Setting::allValues())['freeEntryWindow'] ?? '1') !== '0';
     }
 
     /** Smallest delay allowed between two Maps listings (admin setting, default 20 s). */

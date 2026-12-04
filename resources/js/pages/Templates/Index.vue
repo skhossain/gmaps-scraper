@@ -10,7 +10,7 @@ const { can } = useAuth();
 
 const list = ref([...props.templates]);
 const s = reactive({ ...props.settings });
-const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '' });
+const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '', fep: '' });
 function flash(key, text) {
     notice[key] = text;
     setTimeout(() => (notice[key] = ''), 2500);
@@ -151,6 +151,20 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                     <option value="app">WhatsApp desktop / mobile app</option>
                 </select>
                 <span class="text-sm" :class="ok(notice.mode) ? 'text-emerald-600' : 'text-red-600'">{{ notice.mode }}</span>
+            </div>
+            <div v-if="can('settings.manage')" class="mt-5 border-t border-slate-100 pt-4">
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 accent-brand-600" :checked="s.freeEntryWindow" @change="save({ freeEntryWindow: $event.target.checked }, 'fep')" />
+                    <span>
+                        <span class="font-medium">Free window for Click-to-WhatsApp ad customers (up to 7 days)</span><br />
+                        <span class="text-xs text-slate-500">
+                            When a customer messages from a Facebook/Instagram ad and we reply within 24 hours, Meta does not charge for templates for up to 7 days after our reply
+                            ("free entry point" window). While it is open, the inbox shows it and agents without the paid-messages permission can send templates to that customer.
+                            Normal text, photos and files still only go inside the usual 24 hours. Turn this off if Meta changes the rule or you do not want it.
+                        </span>
+                    </span>
+                </label>
+                <span class="text-sm" :class="ok(notice.fep) ? 'text-emerald-600' : 'text-red-600'">{{ notice.fep }}</span>
             </div>
             <div class="mt-5 space-y-3 border-t border-slate-100 pt-4">
                 <div><label class="mb-1 block text-sm font-medium">My company name</label><input v-model="s.company" class="input" maxlength="100" placeholder="e.g. Probal Dip Software" /></div>

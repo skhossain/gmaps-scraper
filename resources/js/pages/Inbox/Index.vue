@@ -12,6 +12,8 @@ const props = defineProps({ configured: Boolean, open: String });
 const { can } = useAuth();
 // Paid WhatsApp messages (templates, anything outside the free 24-hour window) need their own permission.
 const canPaid = computed(() => can('whatsapp.paid'));
+// A customer from an ad that we answered in time has Meta's free entry window: templates cost nothing then.
+const canTemplate = computed(() => canPaid.value || !!conv.value?.entry_window_open);
 
 /* ---------- conversation list ---------- */
 const convs = ref([]);
@@ -54,7 +56,7 @@ async function openConversation(waId) {
         messages.value = d.messages;
         hasOlder.value = d.messages.length >= 50;
         forceTemplate.value = false;
-        if (!conv.value.window_open && canPaid.value) loadTemplates();
+        if (!conv.value.window_open && canTemplate.value) loadTemplates();
         sendError.value = '';
         await nextTick();
         scrollDown();
@@ -120,7 +122,7 @@ const sending = ref(false);
 const sendError = ref('');
 const forceTemplate = ref(false);
 const useTemplate = computed(() => !conv.value?.window_open || forceTemplate.value);
-watch(useTemplate, (v) => v && conv.value && canPaid.value && loadTemplates());
+watch(useTemplate, (v) => v && conv.value && canTemplate.value && loadTemplates());
 
 function appendMessage(m) {
     if (!messages.value.some((x) => x.id === m.id)) messages.value.push(m);
@@ -466,8 +468,9 @@ async function setCalling(enabled) {
                         <button v-if="can('calls.make') && conv.window_open && conv.call_permission !== 'permanent'" class="btn-outline px-3 text-xs sm:text-sm" @click="askPermission">Ask call permission</button>
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
-                    <p class="border-b px-3 py-1.5 text-xs" :class="conv.window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'">
-                        <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.</template>
+                    <p class="border-b px-3 py-1.5 text-xs" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'">
+                        <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.<template v-if="conv.entry_window_open"> Templates are also free until {{ formatTime(conv.entry_window_until) }} (ad customer).</template></template>
+                        <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: Meta's free entry window is open until {{ formatTime(conv.entry_window_until) }}, so approved templates are free until then.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
                     <div v-if="can('inbox.tag') || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs">
@@ -559,7 +562,7 @@ async function setCalling(enabled) {
                                 <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="sending || (!text.trim() && !file)" @click="sendText">{{ sending ? 'Sending...' : 'Send' }}</button>
                             </div>
                         </div>
-                        <p v-else-if="!canPaid" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                        <p v-else-if="!canTemplate" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
                             The free 24-hour window is closed, so a message now would be a paid template. You do not have permission for paid
                             messages: wait for the customer to write, or ask an admin.
                         </p>
@@ -578,7 +581,7 @@ async function setCalling(enabled) {
                         </div>
                         <div class="mt-1 flex items-center justify-between text-xs">
                             <span class="text-red-600">{{ sendError }}</span>
-                            <button v-if="conv.window_open && canPaid" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
+                            <button v-if="conv.window_open && canTemplate" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
                         </div>
                     </div>
                 </template>

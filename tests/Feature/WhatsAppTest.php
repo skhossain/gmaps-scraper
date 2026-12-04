@@ -140,6 +140,53 @@ class WhatsAppTest extends TestCase
         $this->actingAs($agent)->putJson('/api/inbox/8801722222222/tag', ['category' => 'nonsense'])->assertStatus(422);
     }
 
+    public function test_free_entry_window_opens_when_we_reply_to_an_ad_customer_in_time(): void
+    {
+        $n = 0;
+        Http::fake(['graph.facebook.com/*' => function () use (&$n) { return Http::response(['messages' => [['id' => 'wamid.out'.++$n]]]); }]);
+        $agent = $this->user(['inbox.view', 'inbox.send']); // no paid permission
+        $tpl = ['template' => ['name' => 'hello_x', 'language' => 'bn', 'params' => [], 'preview' => 'Hello']];
+
+        // Customer from an ad; we answer within 24 h: templates become free for 7 days.
+        $in = $this->incoming('8801711111111', 'wamid.e1', 'price?');
+        $in['messages'][0]['referral'] = ['source_id' => 'AD-1', 'source_type' => 'ad'];
+        $this->webhook($in)->assertOk();
+        $this->assertFalse(WaConversation::find('8801711111111')->entryWindowOpen()); // not before we reply
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'Hello'])->assertOk()
+            ->assertJsonPath('conversation.entry_window_open', true);
+        $until = WaConversation::find('8801711111111')->entry_window_until;
+        $this->assertTrue($until->between(now()->addDays(7)->subMinute(), now()->addDays(7)->addMinute()));
+
+        // Three days later the normal 24 h window is long closed, but the template is still free (no paid permission needed).
+        $this->travel(3)->days();
+        $this->assertFalse(WaConversation::find('8801711111111')->windowOpen());
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', $tpl)->assertOk();
+        // Free-form text is still only allowed in the 24 h window.
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'late'])->assertStatus(400);
+        // After 7 days it is over.
+        $this->travel(5)->days();
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', $tpl)->assertForbidden();
+        $this->travelBack();
+
+        // A customer who did not come from an ad never gets the window.
+        $this->webhook($this->incoming('8801722222222', 'wamid.e2', 'hi'))->assertOk();
+        $this->actingAs($agent)->postJson('/api/inbox/8801722222222/messages', ['text' => 'Hello'])->assertOk();
+        $this->assertNull(WaConversation::find('8801722222222')->entry_window_until);
+
+        // We replied too late (more than 24 h after the ad message): no window.
+        $late = $this->incoming('8801733333333', 'wamid.e3', 'hello', time() - 30 * 3600);
+        $late['messages'][0]['referral'] = ['source_id' => 'AD-1', 'source_type' => 'ad'];
+        $this->webhook($late)->assertOk();
+        $this->actingAs($this->user(['inbox.view', 'inbox.send', 'whatsapp.paid']))->postJson('/api/inbox/8801733333333/messages', $tpl)->assertOk();
+        $this->assertNull(WaConversation::find('8801733333333')->entry_window_until);
+
+        // Admin switch: off = no new windows and the open one stops counting.
+        $admin = $this->user([], 'admin');
+        $this->actingAs($admin)->putJson('/api/settings', ['freeEntryWindow' => false])->assertOk()->assertJsonPath('settings.freeEntryWindow', false);
+        $this->assertFalse(WaConversation::find('8801711111111')->entryWindowOpen());
+        $this->actingAs($agent)->putJson('/api/settings', ['freeEntryWindow' => true])->assertForbidden(); // admin only
+    }
+
     public function test_templates_carry_a_category_and_the_starter_set_exists(): void
     {
         $this->seed(\Database\Seeders\StarterTemplatesSeeder::class);

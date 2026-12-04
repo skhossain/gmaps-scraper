@@ -31,6 +31,8 @@ return new class extends Migration
             $table->string('category', 30)->nullable();
             $table->string('source', 20)->nullable();            // where the customer came from: ad | website | facebook_page | ...
             $table->boolean('tag_manual')->default(false);        // set by hand: ads must not override it
+            $table->timestampTz('ad_entry_at')->nullable();       // when the customer last messaged us from a Click-to-WhatsApp ad
+            $table->timestampTz('entry_window_until')->nullable(); // Meta's free entry point window (templates free) after we replied in time
             $table->foreignId('ad_source_id')->nullable()->constrained()->nullOnDelete();
             $table->index('project_id');
         });
@@ -50,7 +52,7 @@ return new class extends Migration
         Schema::table('wa_conversations', function (Blueprint $table) {
             $table->dropConstrainedForeignId('ad_source_id');
             $table->dropConstrainedForeignId('project_id');
-            $table->dropColumn(['category', 'source', 'tag_manual']);
+            $table->dropColumn(['category', 'source', 'tag_manual', 'ad_entry_at', 'entry_window_until']);
         });
         Schema::dropIfExists('ad_sources');
         Schema::dropIfExists('projects');

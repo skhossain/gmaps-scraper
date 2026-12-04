@@ -21,6 +21,7 @@ class SettingController extends Controller
             'company' => ['sometimes', 'nullable', 'string', 'max:100'],
             'contact' => ['sometimes', 'nullable', 'string', 'max:300'],
             'minDelay' => ['sometimes', 'integer', "between:{$lo},{$hi}"],
+            'freeEntryWindow' => ['sometimes', 'boolean'],
         ], ['minDelay.between' => "Minimum delay must be between {$lo} and {$hi} seconds."]);
 
         if (array_intersect_key($data, array_flip(['whatsappMode', 'company', 'contact']))) {
@@ -28,6 +29,10 @@ class SettingController extends Controller
         }
         if (array_key_exists('minDelay', $data)) {
             abort_unless($user->hasPermission('settings.manage'), 403, 'You do not have permission to change the minimum delay.');
+        }
+        if (array_key_exists('freeEntryWindow', $data)) {
+            abort_unless($user->hasPermission('settings.manage'), 403, 'Only an admin can change the free entry-point window.');
+            $data['freeEntryWindow'] = $data['freeEntryWindow'] ? '1' : '0';
         }
         foreach ($data as $key => $value) {
             Setting::put($key, trim((string) $value));

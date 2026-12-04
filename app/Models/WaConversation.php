@@ -21,6 +21,8 @@ class WaConversation extends Model
         return [
             'last_message_at' => 'datetime',
             'last_inbound_at' => 'datetime',
+            'ad_entry_at' => 'datetime',
+            'entry_window_until' => 'datetime',
         ];
     }
 
@@ -28,6 +30,12 @@ class WaConversation extends Model
     public function windowOpen(): bool
     {
         return $this->last_inbound_at !== null && $this->last_inbound_at->gt(now()->subDay());
+    }
+
+    /** Templates are free to this customer until then (Meta's free entry point window), unless the admin switched it off. */
+    public function entryWindowOpen(): bool
+    {
+        return $this->entry_window_until !== null && $this->entry_window_until->isFuture() && \App\Support\AppSettings::freeEntryWindow();
     }
 
     public function business(): BelongsTo

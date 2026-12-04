@@ -9,6 +9,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
+use App\Support\AppSettings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -73,6 +74,7 @@ class Inbox
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
             'unread' => $c->unread, 'window_open' => $c->windowOpen(), 'call_permission' => $c->call_permission,
             'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
+            'entry_window_open' => $c->entryWindowOpen(), 'entry_window_until' => $c->entryWindowOpen() ? $c->entry_window_until : null,
         ];
     }
 
@@ -91,8 +93,32 @@ class Inbox
                 ...($in ? ['last_inbound_at' => $m->created_at] : []),
             ]);
 
+            if ($m->direction === 'out') {
+                $this->openEntryWindow($m->wa_id);
+            }
+
             return $m->load('user:id,username');
         });
+    }
+
+    /**
+     * Meta's free entry point window: the customer came from a Click-to-WhatsApp ad and we replied within the 24 hours
+     * after their message. It runs from our reply for up to 7 days; while it is open Meta charges nothing for templates.
+     * Opened once per ad click (a later ad click, once the window is over, opens a new one).
+     */
+    private function openEntryWindow(string $waId): void
+    {
+        if (! AppSettings::freeEntryWindow()) {
+            return;
+        }
+        $c = WaConversation::find($waId);
+        if (! $c || ! $c->ad_entry_at || $c->ad_entry_at->lt(now()->subDay()) || $c->entry_window_until?->isFuture()) {
+            return;
+        }
+        if ($c->entry_window_until && $c->entry_window_until->gt($c->ad_entry_at)) {
+            return; // this ad click already had its window
+        }
+        $c->update(['entry_window_until' => now()->addDays(7)]);
     }
 
     /* ---------- incoming (webhook) ---------- */
@@ -107,7 +133,7 @@ class Inbox
         $conv = $this->conversation($waId, $contact['profile']['name'] ?? null);
         $type = $msg['type'] ?? 'unknown';
         $media = in_array($type, self::MEDIA_TYPES, true) ? ($msg[$type] ?? null) : null;
-        $this->applyReferral($conv, $msg['referral'] ?? null);
+        $this->applyReferral($conv, $msg['referral'] ?? null, isset($msg['timestamp']) ? Carbon::createFromTimestamp((int) $msg['timestamp']) : now());
         $reply = $type === 'interactive' && ($msg['interactive']['type'] ?? '') === 'call_permission_reply' ? $msg['interactive']['call_permission_reply'] : null;
         if ($reply) {
             $conv->update([
@@ -129,7 +155,7 @@ class Inbox
      * A customer who tapped a Click-to-WhatsApp ad arrives with the ad's id. Remember the ad (so an admin can map it to
      * a project + category once) and put the conversation into that project/category when the ad is already mapped.
      */
-    private function applyReferral(WaConversation $conv, ?array $ref): void
+    private function applyReferral(WaConversation $conv, ?array $ref, Carbon $at): void
     {
         if (! $ref || empty($ref['source_id'])) {
             return;
@@ -140,7 +166,7 @@ class Inbox
         ]);
         // A tag an agent set by hand is never overridden by an ad.
         $auto = $conv->tag_manual ? [] : ['source' => 'ad'] + ($src->project_id ? ['project_id' => $src->project_id] : []) + ($src->category ? ['category' => $src->category] : []);
-        $conv->update(['ad_source_id' => $src->id] + $auto);
+        $conv->update(['ad_source_id' => $src->id, 'ad_entry_at' => $at] + $auto);
     }
 
     /** Text shown for any incoming message type. */
