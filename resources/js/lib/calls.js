@@ -2,7 +2,7 @@
 // changes), so a call keeps going while the agent moves between pages.
 //
 // Audio goes directly between this device and Meta (WebRTC); the server only relays the SDP offer/answer.
-import { reactive } from 'vue';
+import { reactive, watch } from 'vue';
 import { echo } from '@laravel/echo-vue';
 import { api, upload } from '@/lib/http';
 
@@ -153,8 +153,21 @@ export async function answer(callId) {
     callState.error = '';
     updateRing();
     const gone = () => callState.current !== c; // ended (or hung up) while still setting up
+    const id = encodeURIComponent(callId);
     try {
-        const offer = await api('GET', `/api/calls/${encodeURIComponent(callId)}/offer`);
+        // 1. Take the call first. Only one device can: the others stop ringing at once and a late tap just gets
+        //    "Answered by <name>" back, instead of both devices setting up audio and one of them cutting the call.
+        let offer;
+        try {
+            offer = await api('POST', `/api/calls/${id}/claim`);
+        } catch (e) {
+            if (!gone()) cleanup();
+            showNotice(e.message); // "Answered by rahim." / "This call is no longer ringing."
+            return;
+        }
+        if (gone()) { api('POST', `/api/calls/${id}/release`).catch(() => {}); return; } // cancelled meanwhile: ring for others again
+        c.claimed = true; // from here this device owns the call, so ending it here ends it on the server
+        Object.assign(c, { waId: offer.waId || c.waId, name: offer.name || c.name });
         mic = await getMic();
         if (gone()) return cleanupStream();
         pc = newPeer(mic);
@@ -162,15 +175,21 @@ export async function answer(callId) {
         await pc.setLocalDescription(await pc.createAnswer());
         await iceDone(pc);
         if (gone()) return;
-        c.claimed = true; // from here the server gives the call to this device
-        await api('POST', `/api/calls/${encodeURIComponent(callId)}/answer`, { sdp: pc.localDescription.sdp });
+        await api('POST', `/api/calls/${id}/answer`, { sdp: pc.localDescription.sdp });
         if (gone()) return;
         Object.assign(c, { state: 'active', answeredAt: Date.now() });
         rec.start(callId);
     } catch (e) {
         // The server's "call ended" event can arrive before this error: still say why, unless another call took over.
         if (callState.current && gone()) return;
-        if (!gone()) cleanup();
+        if (!gone()) {
+            // We took the call but could not complete it (e.g. no microphone): let colleagues' phones ring again.
+            if (c.claimed && c.state !== 'active') {
+                callState.dismissed.add(callId);
+                api('POST', `/api/calls/${id}/release`).catch(() => {});
+            }
+            cleanup();
+        }
         callState.error = e.message;
     }
 }
@@ -263,6 +282,14 @@ export async function initCalls(user) {
     me = user;
     if (!can('calls.receive') && !can('calls.make')) return;
     started = true;
+    // "Answer" on the phone's call screen opens /inbox?...&answer=<callId>. Read it NOW: the Inbox page rewrites the
+    // address (drops unknown parameters) while we wait for the network below, which used to lose the request.
+    const params = new URLSearchParams(location.search);
+    const toAnswer = params.get('answer');
+    if (toAnswer) {
+        params.delete('answer');
+        history.replaceState(history.state, '', location.pathname + (params.toString() ? '?' + params : ''));
+    }
     ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => addEventListener(ev, unlockAudio, { passive: true }));
     api('GET', '/api/calls/config').then((c) => {
         if (c.iceServers?.length) iceServers = c.iceServers;
@@ -276,7 +303,8 @@ export async function initCalls(user) {
                 updateRing();
             })
             .listen('.call.claimed', (d) => {
-                if (d.userId !== me.id && callState.ringing.some((r) => r.callId === d.callId)) {
+                // By call id, not user id: the same account may be signed in on another phone too.
+                if (callState.current?.callId !== d.callId && callState.ringing.some((r) => r.callId === d.callId)) {
                     callState.ringing = callState.ringing.filter((r) => r.callId !== d.callId);
                     showNotice(`${d.name || 'Call'}: answered by ${d.by}`);
                 }
@@ -289,11 +317,7 @@ export async function initCalls(user) {
         updateRing();
 
         // Opened by "Answer" on the phone's full-screen call screen: answer straight away.
-        const params = new URLSearchParams(location.search);
-        const toAnswer = params.get('answer');
         if (toAnswer) {
-            params.delete('answer');
-            history.replaceState(history.state, '', location.pathname + (params.toString() ? '?' + params : ''));
             if (callState.ringing.some((r) => r.callId === toAnswer)) answer(toAnswer);
             else callState.error = 'This call is no longer ringing (someone else answered it, or the caller hung up).';
         }
@@ -332,4 +356,31 @@ function onEnded(d) {
     navigator.serviceWorker?.getRegistration().then((reg) => reg?.getNotifications({ tag: 'call-' + d.callId })).then((ns) => ns?.forEach((n) => n.close())).catch(() => {});
     if (callState.current?.callId === d.callId) cleanup();
     updateRing();
+}
+
+/* ---------- Android app hooks ---------- */
+// The native call screen / notification talk to the page through these (the page is already open, so no reload).
+if (typeof window !== 'undefined') {
+    /** Answer button of the full-screen call screen while the app is already loaded. false = page not ready: reload it. */
+    window.__crmAnswer = (callId) => {
+        if (!started || !callId) return false;
+        const go = () => answer(callId);
+        if (callState.ringing.some((r) => r.callId === callId)) go();
+        else api('GET', '/api/calls/ringing').then(({ calls }) => {
+            calls.forEach((x) => { if (!callState.ringing.some((r) => r.callId === x.callId)) callState.ringing.push(x); });
+            if (callState.ringing.some((r) => r.callId === callId)) go();
+            else callState.error = 'This call is no longer ringing (someone else answered it, or the caller hung up).';
+        }).catch(() => go());
+        return true;
+    };
+    /** "Hang up" on the ongoing-call notification. */
+    window.__crmHangup = () => { hangup(); return true; };
+
+    // Keeps the app alive with a visible "call in progress" notification while the app is minimised (Android needs a
+    // foreground service for the microphone to keep working in the background).
+    watch(() => [callState.current?.state, callState.current?.name], ([st, name]) => {
+        const N = window.Capacitor?.Plugins?.CallAlerts;
+        if (!N?.callState) return;
+        N.callState({ active: !!st, name: name || '', state: st || '' }).catch(() => {});
+    });
 }

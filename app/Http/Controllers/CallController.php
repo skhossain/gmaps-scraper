@@ -100,6 +100,18 @@ class CallController extends Controller
         return response()->json($this->calls->offerFor($callId));
     }
 
+    public function claim(Request $request, string $callId): JsonResponse
+    {
+        return response()->json($this->calls->claim($request->user(), $callId));
+    }
+
+    public function release(Request $request, string $callId): JsonResponse
+    {
+        $this->calls->release($request->user(), $callId);
+
+        return response()->json(['ok' => true]);
+    }
+
     public function answer(Request $request, string $callId): JsonResponse
     {
         $this->calls->answer($request->user(), $callId, (string) $request->validate(['sdp' => ['required', 'string', 'max:20000']])['sdp']);

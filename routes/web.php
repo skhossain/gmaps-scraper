@@ -105,6 +105,8 @@ Route::middleware('auth')->group(function () {
             Route::middleware('perm:calls.receive')->group(function () {
                 Route::get('/calls/ringing', [CallController::class, 'ringing']);
                 Route::get('/calls/{callId}/offer', [CallController::class, 'offer']);
+                Route::post('/calls/{callId}/claim', [CallController::class, 'claim']);
+                Route::post('/calls/{callId}/release', [CallController::class, 'release']);
                 Route::post('/calls/{callId}/answer', [CallController::class, 'answer']);
                 Route::post('/calls/{callId}/reject', [CallController::class, 'reject']);
             });

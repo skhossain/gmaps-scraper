@@ -88,6 +88,38 @@ class CallsTest extends TestCase
         $this->assertSame('Incoming call 1:35 (agent_a)', WaChatMessage::where('direction', 'system')->value('body'));
     }
 
+    public function test_claim_first_loser_is_told_who_and_cannot_end_the_call_even_as_admin(): void
+    {
+        Http::fake(['graph.facebook.com/*' => Http::response(['success' => true])]);
+        $a = $this->user(['calls.receive'], 'agent_a');
+        $b = $this->user(['calls.receive'], 'agent_b');
+        $this->ring();
+
+        $this->actingAs($a)->postJson('/api/calls/wacid.1/claim')->assertOk()->assertJsonPath('sdp', self::SDP);
+        $this->assertTrue($this->sent('call.claimed', 'calls'));
+        $this->actingAs($b)->postJson('/api/calls/wacid.1/claim')->assertStatus(400)->assertJsonPath('message', 'Answered by agent_a.');
+        $this->actingAs($b)->postJson('/api/calls/wacid.1/answer', ['sdp' => 'v=0 x'])->assertStatus(400);
+        $this->actingAs($a)->postJson('/api/calls/wacid.1/answer', ['sdp' => 'v=0 answer'])->assertOk();
+        $this->assertSame('accepted', WaCall::first()->status);
+
+        $this->actingAs($b)->postJson('/api/calls/wacid.1/hangup')->assertForbidden(); // the loser can never cut it
+        $this->assertNull(WaCall::first()->ended_at);
+    }
+
+    public function test_release_makes_a_claimed_call_ring_again(): void
+    {
+        Http::fake(['graph.facebook.com/*' => Http::response(['success' => true])]);
+        $a = $this->user(['calls.receive'], 'agent_a');
+        $b = $this->user(['calls.receive'], 'agent_b');
+        $this->ring();
+        $this->actingAs($a)->postJson('/api/calls/wacid.1/claim')->assertOk();
+        $this->actingAs($b)->postJson('/api/calls/wacid.1/release')->assertOk(); // not b's claim: nothing happens
+        $this->assertSame('connecting', WaCall::first()->status);
+        $this->actingAs($a)->postJson('/api/calls/wacid.1/release')->assertOk();
+        $this->assertSame(['ringing', null], [WaCall::first()->status, WaCall::first()->user_id]);
+        $this->actingAs($b)->postJson('/api/calls/wacid.1/claim')->assertOk();
+    }
+
     public function test_reject_and_permissions(): void
     {
         Http::fake(['graph.facebook.com/*' => Http::response(['success' => true])]);

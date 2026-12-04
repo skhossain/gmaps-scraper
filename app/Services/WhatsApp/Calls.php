@@ -167,23 +167,67 @@ class Calls
         return ['callId' => $callId, 'waId' => $call->wa_id, 'sdp' => $call->offer_sdp, 'name' => $conv ? $this->displayName($conv) : '+'.$call->wa_id];
     }
 
+    /**
+     * Step 1 of answering: take the call (first to get here wins, one atomic UPDATE) and get the customer's offer.
+     * Everyone else stops ringing at once and sees who took it, so a second agent who tapped Answer a moment later
+     * finds out in milliseconds instead of after setting up the microphone.
+     */
+    public function claim(User $user, string $callId): array
+    {
+        $claimed = WaCall::where('wa_call_id', $callId)->where('direction', 'in')->where('status', 'ringing')
+            ->update(['status' => 'connecting', 'user_id' => $user->id]);
+        if (! $claimed) {
+            $call = WaCall::with('user:id,username')->where('wa_call_id', $callId)->first();
+            $by = $call?->user_id && $call->user_id !== $user->id ? $call->user?->username : null;
+            throw new WhatsAppException($by ? "Answered by {$by}." : 'This call is no longer ringing.');
+        }
+        $call = WaCall::where('wa_call_id', $callId)->first();
+        $conv = WaConversation::find($call->wa_id);
+        $who = $conv ? $this->displayName($conv) : '+'.$call->wa_id;
+        // Everyone else stops ringing and sees who took it; a locked phone's notification is replaced too.
+        Realtime::send('calls', 'call.claimed', ['callId' => $callId, 'by' => $user->username, 'userId' => $user->id, 'name' => $who]);
+        Push::notify(array_diff($this->receivers(), [$user->id]), ['title' => "Answered by {$user->username}", 'body' => $who,
+            'url' => "/inbox?wa={$call->wa_id}", 'tag' => "call-{$callId}", 'data' => ['kind' => 'call-claimed', 'callId' => $callId, 'by' => $user->username], 'urgent' => true, 'ttl' => 60]);
+
+        return ['callId' => $callId, 'waId' => $call->wa_id, 'sdp' => $call->offer_sdp, 'name' => $who];
+    }
+
+    /** The claiming agent could not take the call after all (e.g. no microphone): it rings for everyone again. */
+    public function release(User $user, string $callId): void
+    {
+        $released = WaCall::where('wa_call_id', $callId)->where('direction', 'in')->where('status', 'connecting')
+            ->where('user_id', $user->id)->whereNull('answered_at')->update(['status' => 'ringing', 'user_id' => null]);
+        if (! $released) {
+            return;
+        }
+        $call = WaCall::where('wa_call_id', $callId)->first();
+        if ($call->created_at->lt(now()->subSeconds(config('whatsapp.ring_seconds')))) {
+            $this->finish($call, 'missed', reason: 'Not answered (timeout)');
+
+            return;
+        }
+        $conv = WaConversation::find($call->wa_id);
+        $who = $conv ? $this->displayName($conv) : '+'.$call->wa_id;
+        Realtime::send('calls', 'call.incoming', ['callId' => $callId, 'waId' => $call->wa_id, 'name' => $who, 'businessId' => $conv?->business_id]);
+        Push::notify(array_diff($this->receivers(), [$user->id]), ['title' => 'Incoming WhatsApp call', 'body' => $who, 'url' => "/inbox?wa={$call->wa_id}&call=".urlencode($callId),
+            'tag' => "call-{$callId}", 'data' => ['kind' => 'call', 'callId' => $callId, 'waId' => $call->wa_id, 'name' => $who], 'urgent' => true, 'ttl' => 30]);
+    }
+
+    /** Step 2: the claiming agent's SDP answer. Only the agent who claimed the call can complete it. */
     public function answer(User $user, string $callId, string $sdp): void
     {
         if (! str_starts_with($sdp, 'v=0')) {
             throw new WhatsAppException('Invalid SDP answer.');
         }
-        // Claim it: only one agent's UPDATE can match "ringing".
-        $claimed = WaCall::where('wa_call_id', $callId)->where('direction', 'in')->where('status', 'ringing')
-            ->update(['status' => 'connecting', 'user_id' => $user->id]);
-        if (! $claimed) {
-            throw new WhatsAppException('This call is no longer ringing, or someone else already answered it.');
+        $call = WaCall::where('wa_call_id', $callId)->where('direction', 'in')->first();
+        if ($call && $call->status === 'ringing') { // a client that skipped the separate claim step
+            $this->claim($user, $callId);
+            $call->refresh();
         }
-        $call = WaCall::where('wa_call_id', $callId)->first();
-        // Everyone else stops ringing and sees who took it; a locked phone's notification is replaced too.
-        $who = ($conv = WaConversation::find($call->wa_id)) ? $this->displayName($conv) : '+'.$call->wa_id;
-        Realtime::send('calls', 'call.claimed', ['callId' => $callId, 'by' => $user->username, 'userId' => $user->id, 'name' => $who]);
-        Push::notify(array_diff($this->receivers(), [$user->id]), ['title' => "Answered by {$user->username}", 'body' => $who,
-            'url' => "/inbox?wa={$call->wa_id}", 'tag' => "call-{$callId}", 'data' => ['kind' => 'call-claimed', 'callId' => $callId, 'by' => $user->username], 'urgent' => true, 'ttl' => 60]);
+        if (! $call || $call->ended_at || $call->status !== 'connecting' || $call->user_id !== $user->id) {
+            throw new WhatsAppException($call && $call->user_id && $call->user_id !== $user->id
+                ? 'Someone else already answered this call.' : 'This call is no longer ringing.');
+        }
         try {
             $this->action($callId, 'pre_accept', $sdp);
             $this->action($callId, 'accept', $sdp); // must be the same SDP as pre_accept
@@ -214,7 +258,8 @@ class Calls
         if (! $call) {
             throw new WhatsAppException('Call not found.');
         }
-        if ($call->user_id !== $user->id && ! $user->isAdmin()) {
+        // Only the agent on the call (a colleague who lost the race to answer must never end it, admin or not).
+        if ($call->user_id !== $user->id) {
             abort(403, 'Only the agent on this call can end it.');
         }
         rescue(fn () => $this->action($callId, 'terminate'), report: false); // always tell Meta (billing)
