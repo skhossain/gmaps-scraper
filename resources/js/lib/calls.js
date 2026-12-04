@@ -86,11 +86,18 @@ function newPeer(stream) {
     };
     return peer;
 }
-// Meta takes one complete SDP (no trickle ICE), so wait until our candidates are gathered (max 4 s).
+// Meta takes one complete SDP (no trickle ICE), so wait for our candidates. Do not wait for every STUN probe to
+// finish (that alone could take the full timeout): once a public (srflx/relay) candidate exists, 0.4 s more is
+// enough. Max 2.5 s.
 const iceDone = (peer) => new Promise((resolve) => {
     if (peer.iceGatheringState === 'complete') return resolve();
-    const t = setTimeout(resolve, 4000);
-    peer.addEventListener('icegatheringstatechange', () => { if (peer.iceGatheringState === 'complete') { clearTimeout(t); resolve(); } });
+    let grace;
+    const done = () => { clearTimeout(t); clearTimeout(grace); resolve(); };
+    const t = setTimeout(done, 2500);
+    peer.addEventListener('icegatheringstatechange', () => { if (peer.iceGatheringState === 'complete') done(); });
+    peer.addEventListener('icecandidate', (e) => {
+        if (!grace && e.candidate && / typ (srflx|relay) /.test(e.candidate.candidate)) grace = setTimeout(done, 400);
+    });
 });
 /* ---------- recording: both voices mixed on this device, sent to the server in 10 s pieces ---------- */
 const rec = {
@@ -156,6 +163,10 @@ export async function answer(callId) {
     updateRing();
     const gone = () => callState.current !== c; // ended (or hung up) while still setting up
     const id = encodeURIComponent(callId);
+    // Open the microphone while the claim is on its way (only local work: if we lose the claim it is closed again).
+    const micP = getMic();
+    micP.catch(() => {});
+    const dropMic = () => micP.then((st) => st.getTracks().forEach((t) => t.stop())).catch(() => {});
     try {
         // 1. Take the call first. Only one device can: the others stop ringing at once and a late tap just gets
         //    "Answered by <name>" back, instead of both devices setting up audio and one of them cutting the call.
@@ -164,13 +175,14 @@ export async function answer(callId) {
             offer = await api('POST', `/api/calls/${id}/claim`);
         } catch (e) {
             if (!gone()) cleanup();
+            dropMic();
             showNotice(e.message); // "Answered by rahim." / "This call is no longer ringing."
             return;
         }
-        if (gone()) { api('POST', `/api/calls/${id}/release`).catch(() => {}); return; } // cancelled meanwhile: ring for others again
+        if (gone()) { dropMic(); api('POST', `/api/calls/${id}/release`).catch(() => {}); return; } // cancelled meanwhile: ring for others again
         c.claimed = true; // from here this device owns the call, so ending it here ends it on the server
         Object.assign(c, { waId: offer.waId || c.waId, name: offer.name || c.name });
-        mic = await getMic();
+        mic = await micP;
         if (gone()) return cleanupStream();
         pc = newPeer(mic);
         await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
