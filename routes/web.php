@@ -11,6 +11,7 @@ use App\Http\Controllers\CrmController;
 use App\Http\Controllers\MessageController;
 use App\Http\Controllers\PushController;
 use App\Http\Controllers\SettingController;
+use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\TemplateController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InboxController;
@@ -81,6 +82,13 @@ Route::middleware('auth')->group(function () {
             Route::delete('/notes/{note}', [CrmController::class, 'destroyNote']); // admin only, checked inside
 
             Route::get('/templates', [TemplateController::class, 'index']);
+            Route::get('/projects', [ProjectController::class, 'index']);
+            Route::middleware('perm:settings.manage')->group(function () {
+                Route::post('/projects', [ProjectController::class, 'store']);
+                Route::put('/projects/{project}', [ProjectController::class, 'update']);
+                Route::delete('/projects/{project}', [ProjectController::class, 'destroy']);
+                Route::put('/ad-sources/{adSource}', [ProjectController::class, 'mapAd']);
+            });
             Route::post('/templates/last-used', [TemplateController::class, 'lastUsed']);
             Route::middleware('perm:templates.manage')->group(function () {
                 Route::post('/templates', [TemplateController::class, 'store']);
@@ -97,6 +105,8 @@ Route::middleware('auth')->group(function () {
                 Route::get('/inbox/{waId}', [InboxController::class, 'show'])->where('waId', '[0-9+]+');
                 Route::post('/inbox/{waId}/read', [InboxController::class, 'markRead'])->where('waId', '[0-9+]+');
             });
+            Route::delete('/inbox/messages/{message}', [InboxController::class, 'destroy'])->middleware('perm:inbox.delete');
+            Route::put('/inbox/{waId}/tag', [InboxController::class, 'tag'])->middleware('perm:inbox.tag')->where('waId', '[0-9+]+');
             Route::post('/inbox/{waId}/messages', [InboxController::class, 'send'])->middleware('perm:inbox.send')->where('waId', '[0-9+]+');
 
             /* WhatsApp calls */

@@ -64,6 +64,94 @@ class WhatsAppTest extends TestCase
             'messages' => [['from' => $from, 'id' => $id, 'timestamp' => (string) ($ts ?? time()), 'type' => 'text', 'text' => ['body' => $text]]]];
     }
 
+    /* ---------- files and deleting ---------- */
+
+    public function test_agent_sends_a_file_and_it_is_deleted_from_the_crm_only_with_permission(): void
+    {
+        Http::fake([
+            'graph.facebook.com/*/PNID/media' => Http::response(['id' => 'MEDIA1']),
+            'graph.facebook.com/*/PNID/messages' => Http::response(['messages' => [['id' => 'wamid.F1']]]),
+        ]);
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi')); // opens the 24-hour window
+        $agent = $this->user(['inbox.view', 'inbox.send']);
+
+        $file = \Illuminate\Http\UploadedFile::fake()->create('price-list.pdf', 20, 'application/pdf');
+        $res = $this->actingAs($agent)->post('/api/inbox/8801712345678/messages', ['file' => $file, 'text' => 'Our prices'], ['Accept' => 'application/json'])->assertOk();
+        $res->assertJsonPath('message.type', 'document')->assertJsonPath('message.media_id', 'MEDIA1')->assertJsonPath('message.body', 'Our prices');
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/messages') && $r['type'] === 'document'
+            && $r['document']['id'] === 'MEDIA1' && $r['document']['filename'] === 'price-list.pdf' && $r['document']['caption'] === 'Our prices');
+
+        // A picture bigger than WhatsApp's 5 MB limit is refused before anything is uploaded.
+        $big = \Illuminate\Http\UploadedFile::fake()->create('big.jpg', 6000, 'image/jpeg');
+        $this->actingAs($agent)->post('/api/inbox/8801712345678/messages', ['file' => $big], ['Accept' => 'application/json'])->assertStatus(400);
+
+        // Delete: its own permission; the row stays (soft delete), the preview falls back to the previous message.
+        $m = WaChatMessage::where('media_id', 'MEDIA1')->first();
+        $this->actingAs($agent)->deleteJson("/api/inbox/messages/{$m->id}")->assertForbidden();
+        $mgr = $this->user(['inbox.view', 'inbox.delete']);
+        $this->actingAs($mgr)->deleteJson("/api/inbox/messages/{$m->id}")->assertOk();
+        $this->assertNull(WaChatMessage::find($m->id));
+        $this->assertNotNull(WaChatMessage::withTrashed()->find($m->id)?->deleted_at);
+        $this->assertSame('hi', WaConversation::find('8801712345678')->last_preview);
+        $this->assertTrue(AuditLog::where('action', 'wa.delete_message')->exists());
+        $this->actingAs($mgr)->getJson('/api/inbox/8801712345678')->assertJsonMissing(['media_id' => 'MEDIA1']);
+    }
+
+    /* ---------- projects and ads ---------- */
+
+    public function test_click_to_whatsapp_ad_files_the_customer_under_its_project_and_category(): void
+    {
+        $admin = $this->user([], 'admin');
+        $shop = \App\Models\Project::create(['name' => 'School ERP']);
+
+        // First customer from an ad nobody mapped yet: the ad is remembered, the chat is unassigned.
+        $in = $this->incoming('8801711111111', 'wamid.a1', 'price?');
+        $in['messages'][0]['referral'] = ['source_id' => 'AD-77', 'source_type' => 'ad', 'headline' => 'School software offer', 'source_url' => 'https://fb.me/x'];
+        $this->webhook($in)->assertOk();
+        $ad = \App\Models\AdSource::first();
+        $this->assertSame(['AD-77', 'School software offer'], [$ad->source_id, $ad->headline]);
+        $this->assertNull(WaConversation::find('8801711111111')->project_id);
+
+        // The admin maps the ad once: the waiting chat is filed, and so is the next customer.
+        $this->actingAs($admin)->putJson("/api/ad-sources/{$ad->id}", ['project_id' => $shop->id, 'category' => 'school'])->assertOk()->assertJsonPath('conversations', 1);
+        $this->assertSame([$shop->id, 'school'], [WaConversation::find('8801711111111')->project_id, WaConversation::find('8801711111111')->category]);
+        $in2 = $this->incoming('8801722222222', 'wamid.a2', 'hello');
+        $in2['messages'][0]['referral'] = ['source_id' => 'AD-77', 'source_type' => 'ad'];
+        $this->webhook($in2)->assertOk();
+        $this->assertSame('school', WaConversation::find('8801722222222')->category);
+        $this->assertSame(1, \App\Models\AdSource::count());
+
+        // The inbox can filter by project, and an agent can re-tag by hand.
+        $agent = $this->user(['inbox.view', 'inbox.send', 'inbox.tag']);
+        $this->actingAs($agent)->getJson("/api/inbox/conversations?project={$shop->id}")->assertJsonCount(2, 'conversations')->assertJsonPath('conversations.0.project_name', 'School ERP');
+        $this->actingAs($agent)->putJson('/api/inbox/8801722222222/tag', ['project_id' => null, 'category' => 'tiles', 'source' => 'website'])->assertOk()
+            ->assertJsonPath('conversation.category', 'tiles')->assertJsonPath('conversation.source', 'website')->assertJsonPath('conversation.tag_manual', true);
+        // A hand-set tag is not overridden when the same customer writes again from the ad.
+        $again = $this->incoming('8801722222222', 'wamid.a3', 'again');
+        $again['messages'][0]['referral'] = ['source_id' => 'AD-77', 'source_type' => 'ad'];
+        $this->webhook($again)->assertOk();
+        $this->assertSame(['tiles', null, 'website'], [WaConversation::find('8801722222222')->category, WaConversation::find('8801722222222')->project_id, WaConversation::find('8801722222222')->source]);
+        // Tagging works before the customer has ever written (a lead from the website or a phone call).
+        $this->actingAs($agent)->putJson('/api/inbox/8801733333333/tag', ['project_id' => $shop->id, 'source' => 'phone'])->assertOk()->assertJsonPath('conversation.project_name', 'School ERP');
+        $viewer = $this->user(['inbox.view', 'inbox.send']);
+        $this->actingAs($viewer)->putJson('/api/inbox/8801722222222/tag', ['category' => 'school'])->assertForbidden(); // needs inbox.tag
+        $this->actingAs($agent)->getJson('/api/inbox/conversations?project=none')->assertJsonCount(1, 'conversations'); // 8801722222222 lost its project (the 8801733333333 chat has no messages yet)
+        $this->actingAs($agent)->putJson("/api/ad-sources/{$ad->id}", ['category' => 'school'])->assertForbidden(); // settings.manage only
+        $this->actingAs($agent)->putJson('/api/inbox/8801722222222/tag', ['category' => 'nonsense'])->assertStatus(422);
+    }
+
+    public function test_templates_carry_a_category_and_the_starter_set_exists(): void
+    {
+        $this->seed(\Database\Seeders\StarterTemplatesSeeder::class);
+        $this->seed(\Database\Seeders\StarterTemplatesSeeder::class); // safe to run twice
+        $this->assertSame(10, Template::count());
+        $this->assertTrue(Template::where('category', 'school')->exists() && Template::where('category', 'tiles')->exists());
+        $admin = $this->user([], 'admin');
+        $this->actingAs($admin)->postJson('/api/templates', ['title' => 'Clinic hello', 'body' => 'Hi {name}', 'category' => 'doctor'])->assertOk();
+        $this->assertSame('doctor', Template::where('title', 'Clinic hello')->value('category'));
+        $this->actingAs($admin)->postJson('/api/templates', ['title' => 'x', 'body' => 'y', 'category' => 'bogus'])->assertStatus(422);
+    }
+
     /* ---------- webhook ---------- */
 
     public function test_webhook_verification(): void

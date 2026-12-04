@@ -34,7 +34,7 @@ class UserController extends Controller
             'permissions' => collect($list)->map(fn ($p, $key) => ['key' => $key, ...$p])->values(),
             'presets' => [
                 // free actions only; paid ones (templates, bulk, outgoing calls) are ticked one by one
-                'agent' => ['crm.view', 'crm.write', 'inbox.view', 'inbox.send', 'calls.receive'],
+                'agent' => ['crm.view', 'crm.write', 'inbox.view', 'inbox.send', 'inbox.tag', 'calls.receive'],
                 'collector' => ['collector.run', 'businesses.view', 'businesses.edit', 'businesses.export'],
                 'viewer' => ['businesses.view', 'crm.view', 'inbox.view'],
             ],

@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AdSource;
 use App\Models\Business;
+use App\Models\Project;
 use App\Models\Setting;
 use App\Models\Template;
 use App\Support\AppSettings;
@@ -19,6 +21,9 @@ class TemplateController extends Controller
     {
         return Inertia::render('Templates/Index', [
             'templates' => $this->all(),
+            'projects' => Project::orderBy('name')->get(['id', 'name', 'active']),
+            'categories' => config('crm.categories'),
+            'adSources' => AdSource::orderByRaw('project_id is not null')->orderByDesc('id')->limit(100)->get(['id', 'source_id', 'source_type', 'headline', 'source_url', 'project_id', 'category']),
             'settings' => AppSettings::all(),
             'minDelayRange' => AppSettings::MIN_DELAY_RANGE,
             // A real saved business makes the preview more convincing.
@@ -66,14 +71,16 @@ class TemplateController extends Controller
 
     private function validated(Request $request): array
     {
-        $d = $request->validate(['title' => ['required', 'string', 'max:100'], 'body' => ['required', 'string', 'max:2000']],
+        $d = $request->validate(['title' => ['required', 'string', 'max:100'], 'body' => ['required', 'string', 'max:2000'],
+            'category' => ['nullable', 'string', \Illuminate\Validation\Rule::in(array_keys(config('crm.categories')))],
+            'project_id' => ['nullable', 'integer', 'exists:projects,id']],
             ['title.required' => 'Title and message are required.', 'body.required' => 'Title and message are required.']);
 
-        return ['title' => trim($d['title']), 'body' => trim($d['body'])];
+        return ['title' => trim($d['title']), 'body' => trim($d['body']), 'category' => $d['category'] ?? null, 'project_id' => $d['project_id'] ?? null];
     }
 
     private function all()
     {
-        return Template::orderByRaw('lower(title)')->get(['id', 'title', 'body']);
+        return Template::orderByRaw('lower(title)')->get(['id', 'title', 'body', 'category', 'project_id']);
     }
 }

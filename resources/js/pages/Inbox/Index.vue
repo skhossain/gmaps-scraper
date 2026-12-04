@@ -1,10 +1,10 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
-import { waNumber } from '@/lib/messaging';
+import { waNumber, fillTemplate } from '@/lib/messaging';
 import { on } from '@/lib/realtime';
 import { startCall, callState } from '@/lib/calls';
 
@@ -16,10 +16,15 @@ const canPaid = computed(() => can('whatsapp.paid'));
 /* ---------- conversation list ---------- */
 const convs = ref([]);
 const search = ref('');
+const projectFilter = ref(''); // '' = all, 'none' = chats without a project, or a project id
+const projects = ref([]);
+const categories = ref({});
+const sources = ref({});
+watch(projectFilter, () => loadList());
 let listReq = 0;
 async function loadList() {
     const mine = ++listReq;
-    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim())).catch(() => null);
+    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '')).catch(() => null);
     if (d && mine === listReq) convs.value = d.conversations;
 }
 let searchTimer;
@@ -121,14 +126,52 @@ function appendMessage(m) {
     if (!messages.value.some((x) => x.id === m.id)) messages.value.push(m);
     nextTick(scrollDown);
 }
+const file = ref(null);          // a photo / document / audio / video waiting to be sent (the text becomes its caption)
+const fileInput = ref(null);
+const field = ref(null);         // the message box
+const expanded = ref(false);     // taller message box (the drag handle does not work on a phone)
+const fmtSize = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const LIMITS = { image: 5, video: 16, audio: 16, document: 16 }; // MB, WhatsApp's own limits (documents allow more, this app 16)
+function kindOf(f) {
+    if (['image/jpeg', 'image/png'].includes(f.type)) return 'image';
+    if (['video/mp4', 'video/3gpp'].includes(f.type)) return 'video';
+    if (/^audio\//.test(f.type)) return 'audio';
+    return /^(image|video)\//.test(f.type) ? null : 'document';
+}
+function setFile(f) {
+    sendError.value = '';
+    if (!f) return;
+    const kind = kindOf(f);
+    if (!kind) return (sendError.value = 'WhatsApp accepts photos as JPG or PNG and videos as MP4. Send other files as a document.');
+    if (f.size > LIMITS[kind] * 1048576) return (sendError.value = `${kind[0].toUpperCase() + kind.slice(1)} files can be at most ${LIMITS[kind]} MB.`);
+    file.value = f;
+}
+const onPick = (e) => { setFile(e.target.files?.[0]); e.target.value = ''; };
+const onPaste = (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) { e.preventDefault(); setFile(f); } };
+/** WhatsApp text formatting: *bold* _italic_ ~strike~ ```mono```. Wraps the selection (or just puts the marks in). */
+function wrap(mark) {
+    const el = field.value;
+    if (!el) return;
+    const [s, e] = [el.selectionStart, el.selectionEnd];
+    const sel = text.value.slice(s, e);
+    text.value = text.value.slice(0, s) + mark + sel + mark + text.value.slice(e);
+    nextTick(() => { el.focus(); el.setSelectionRange(s + mark.length, s + mark.length + sel.length); });
+}
 async function sendText() {
     const body = text.value.trim();
-    if (!body || !current.value) return;
+    if ((!body && !file.value) || !current.value) return;
     sending.value = true;
     sendError.value = '';
     try {
-        const d = await api('POST', `/api/inbox/${current.value}/messages`, { text: body });
+        let payload = { text: body };
+        if (file.value) {
+            payload = new FormData();
+            payload.append('file', file.value);
+            if (body) payload.append('text', body);
+        }
+        const d = await api('POST', `/api/inbox/${current.value}/messages`, payload);
         text.value = '';
+        file.value = null;
         conv.value = d.conversation;
         appendMessage(d.message);
         loadList();
@@ -137,6 +180,74 @@ async function sendText() {
     } finally {
         sending.value = false;
     }
+}
+
+/* ---------- project / business type of this chat ---------- */
+async function saveTag(patch) {
+    try {
+        const d = await api('PUT', `/api/inbox/${current.value}/tag`, { project_id: conv.value.project_id || null, category: conv.value.category || null, source: conv.value.source || null, ...patch });
+        conv.value = d.conversation;
+        loadList();
+    } catch (e) {
+        sendError.value = e.message;
+    }
+}
+
+/* ---------- quick templates: pick one, see it with the customer's name filled in, send ---------- */
+const quick = reactive({ templates: [], settings: {} });
+const quickOpen = ref(false);
+const quickPick = ref(null);
+const customer = computed(() => conv.value?.business_name || conv.value?.name || 'Sir/Madam');
+const forThisChat = (t) => !t.project_id || t.project_id === conv.value?.project_id;
+const quickGroups = computed(() => {
+    const c = conv.value?.category;
+    const mine = quick.templates.filter((t) => c && t.category === c && forThisChat(t));
+    const general = quick.templates.filter((t) => !t.category && forThisChat(t));
+    const rest = quick.templates.filter((t) => !mine.includes(t) && !general.includes(t));
+    return [[c ? `For ${categories.value[c] || c}` : '', mine], ['General', general], ['Other types', rest]].filter(([, l]) => l.length);
+});
+const quickText = computed(() => (quickPick.value ? fillTemplate(quickPick.value.body, { name: customer.value, phone: '+' + conv.value.wa_id, company: quick.settings.company || '', contact: quick.settings.contact || '' }) : ''));
+const quickMissing = computed(() => [...new Set(quickText.value.match(/\{\w+\}/g) || [])]);
+function closeQuick() { quickOpen.value = false; quickPick.value = null; }
+function quickEdit() {
+    text.value = quickText.value;
+    closeQuick();
+    nextTick(() => field.value?.focus());
+}
+async function quickSend() {
+    sending.value = true;
+    sendError.value = '';
+    try {
+        const d = await api('POST', `/api/inbox/${current.value}/messages`, { text: quickText.value });
+        conv.value = d.conversation;
+        appendMessage(d.message);
+        closeQuick();
+        loadList();
+    } catch (e) {
+        sendError.value = e.message;
+    } finally {
+        sending.value = false;
+    }
+}
+
+/* ---------- deleting (this CRM only: WhatsApp cannot take a message back from the customer's phone) ---------- */
+async function deleteMessage(m) {
+    if (!confirm('Delete this message from the CRM inbox?\n\nThe customer still has it on their WhatsApp: it cannot be taken back from their phone.')) return;
+    try {
+        const d = await api('DELETE', `/api/inbox/messages/${m.id}`);
+        messages.value = messages.value.filter((x) => x.id !== m.id);
+        if (d.conversation) conv.value = d.conversation;
+        loadList();
+    } catch (e) {
+        sendError.value = e.message;
+    }
+}
+function onDeleted(d) {
+    if (d.waId === current.value) {
+        messages.value = messages.value.filter((x) => x.id !== d.id);
+        if (d.conversation) conv.value = d.conversation;
+    }
+    reloadListSoon();
 }
 function onKey(e) {
     if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) {
@@ -208,8 +319,10 @@ function onStatus(d) {
 const onVisible = () => { if (!document.hidden) { loadList(); refreshThread(); } };
 onMounted(() => {
     loadList();
+    api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; }).catch(() => {});
+    api('GET', '/api/templates').then((d) => { quick.templates = d.templates; Object.assign(quick.settings, d.settings || {}); }).catch(() => {});
     if (props.open) openConversation(props.open);
-    offs.push(on('inbox', 'wa.message', onMessage), on('inbox', 'wa.status', onStatus));
+    offs.push(on('inbox', 'wa.message', onMessage), on('inbox', 'wa.status', onStatus), on('inbox', 'wa.deleted', onDeleted));
     listTimer = setInterval(() => { if (!document.hidden) { loadList(); refreshThread(); } }, 60000);
     document.addEventListener('visibilitychange', onVisible);
 });
@@ -268,9 +381,10 @@ async function setCalling(enabled) {
         <p v-if="!configured" class="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
             WhatsApp API is not configured. Set <code>WHATSAPP_TOKEN</code> and <code>WHATSAPP_PHONE_NUMBER_ID</code> in <code>.env</code>.
         </p>
-        <div class="grid gap-4 lg:grid-cols-[minmax(300px,1fr)_2fr]">
+        <!-- grid-cols-1 = minmax(0,1fr): without it a long one-line preview widens the whole page on a phone -->
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(300px,1fr)_2fr]">
             <!-- conversations -->
-            <section class="flex h-[calc(100dvh-9.5rem)] flex-col rounded-xl border border-slate-200 bg-white" :class="{ 'max-lg:hidden': viewing }">
+            <section class="flex h-[calc(100dvh-9.5rem)] min-w-0 flex-col rounded-xl border border-slate-200 bg-white" :class="{ 'max-lg:hidden': viewing }">
                 <div class="flex items-center gap-1 border-b border-slate-100 p-2">
                     <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }}</button>
                     <button v-if="canPaid" class="btn-primary shrink-0" title="A new chat starts with a template (a paid message)" @click="newChat">+ New</button>
@@ -306,7 +420,12 @@ async function setCalling(enabled) {
                     </ul>
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
-                <input v-if="tab === 'chats'" v-model="search" type="search" class="input m-2 w-auto" placeholder="Search name or number" @input="onSearch" />
+                <div v-if="tab === 'chats'" class="flex gap-2 p-2">
+                    <input v-model="search" type="search" class="input min-w-0 flex-1" placeholder="Search name or number" @input="onSearch" />
+                    <select v-if="projects.length" v-model="projectFilter" class="input w-auto max-w-[9rem]" title="Show one project's chats">
+                        <option value="">All projects</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="none">No project</option>
+                    </select>
+                </div>
                 <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">No conversations yet. Messages customers send to your WhatsApp number appear here.</p>
                 <ul v-if="tab === 'chats'" class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
                     <li v-for="c in convs" :key="c.wa_id">
@@ -320,6 +439,10 @@ async function setCalling(enabled) {
                                 <span class="flex items-center justify-between gap-2">
                                     <span class="truncate text-xs text-slate-500">{{ c.last_preview }}</span>
                                     <span v-if="c.unread" class="shrink-0 rounded-full bg-emerald-600 px-1.5 text-[11px] font-bold text-white">{{ c.unread }}</span>
+                                </span>
+                                <span v-if="c.project_name || c.category" class="mt-0.5 flex flex-wrap gap-1 text-[10px] font-semibold">
+                                    <span v-if="c.project_name" class="rounded-full bg-slate-100 px-1.5 text-slate-600">{{ c.project_name }}</span>
+                                    <span v-if="c.category" class="rounded-full bg-brand-50 px-1.5 text-brand-700">{{ categories[c.category] || c.category }}</span>
                                 </span>
                             </span>
                         </button>
@@ -347,12 +470,32 @@ async function setCalling(enabled) {
                         <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
+                    <div v-if="can('inbox.tag') || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs">
+                        <template v-if="can('inbox.tag')">
+                            <select v-if="projects.length" class="input w-auto py-1 text-xs" :value="conv.project_id || ''" title="Project" @change="saveTag({ project_id: $event.target.value || null })">
+                                <option value="">No project</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+                            </select>
+                            <select class="input w-auto py-1 text-xs" :value="conv.category || ''" title="Business type" @change="saveTag({ category: $event.target.value || null })">
+                                <option value="">No business type</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option>
+                            </select>
+                            <select class="input w-auto py-1 text-xs" :value="conv.source || ''" title="Where the customer came from" @change="saveTag({ source: $event.target.value || null })">
+                                <option value="">Source unknown</option><option v-for="(label, key) in sources" :key="key" :value="key">{{ label }}</option>
+                            </select>
+                        </template>
+                        <template v-else>
+                            <span v-if="conv.project_name" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ conv.project_name }}</span>
+                            <span v-if="conv.category" class="rounded-full bg-brand-50 px-2 py-0.5 font-semibold text-brand-700">{{ categories[conv.category] || conv.category }}</span>
+                        </template>
+                        <span class="min-w-0 truncate text-slate-500" :title="conv.ad_headline || ''">
+                            {{ conv.tag_manual ? 'Set by hand' : conv.source === 'ad' ? 'Set automatically from the ad' : '' }}<template v-if="conv.ad_headline"> · {{ conv.ad_headline }}</template>
+                        </span>
+                    </div>
                     <div ref="thread" class="min-h-0 flex-1 overflow-y-auto bg-[#efeae2] px-3 py-3">
                         <div v-if="hasOlder" class="mb-2 text-center"><button class="rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-600 shadow" @click="loadOlder">Load older messages</button></div>
                         <ul class="space-y-1.5">
                             <li v-for="m in messages" :key="m.id" :class="m.direction === 'system' ? 'text-center' : m.direction === 'out' ? 'flex justify-end' : 'flex justify-start'">
                                 <span v-if="m.direction === 'system'" class="inline-block rounded-full bg-white/80 px-3 py-1 text-xs text-slate-600 shadow-sm">{{ m.body }} · {{ formatTime(m.created_at, { timeStyle: 'short' }) }}</span>
-                                <div v-else class="max-w-[85%] rounded-xl px-3 py-1.5 text-sm shadow-sm" :class="m.direction === 'out' ? 'bg-[#d9fdd3]' : 'bg-white'">
+                                <div v-else class="max-w-[85%] min-w-0 rounded-xl px-3 py-1.5 text-sm shadow-sm" :class="m.direction === 'out' ? 'bg-[#d9fdd3]' : 'bg-white'">
                                     <p v-if="m.type === 'template'" class="text-[10px] font-semibold text-emerald-700 uppercase">Template</p>
                                     <template v-if="isMedia(m)">
                                         <a v-if="m.type === 'image' || m.type === 'sticker'" :href="`/api/inbox/media/${m.id}`" target="_blank" rel="noopener"><img :src="`/api/inbox/media/${m.id}`" loading="lazy" alt="" class="mb-1 max-h-64 rounded-lg" :class="{ 'w-32': m.type === 'sticker' }" /></a>
@@ -360,8 +503,9 @@ async function setCalling(enabled) {
                                         <video v-else-if="m.type === 'video'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 max-h-64 rounded-lg"></video>
                                         <a v-else :href="`/api/inbox/media/${m.id}`" class="mb-1 inline-block rounded bg-slate-100 px-2 py-1 text-xs font-medium text-brand-700 underline">Download {{ m.type }}</a>
                                     </template>
-                                    <p v-if="m.body" class="break-words whitespace-pre-wrap" :class="{ 'font-semibold': m.type === 'call_permission_reply' }">{{ m.body }}</p>
+                                    <p v-if="m.body" class="[overflow-wrap:anywhere] whitespace-pre-wrap" :class="{ 'font-semibold': m.type === 'call_permission_reply' }">{{ m.body }}</p>
                                     <p class="mt-0.5 text-right text-[11px] text-slate-500">
+                                        <button v-if="can('inbox.delete')" class="mr-1 text-slate-400 hover:text-red-600" title="Delete from this CRM inbox (the customer keeps it)" @click="deleteMessage(m)">🗑</button>
                                         <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatTime(m.created_at, { timeStyle: 'short' }) }}
                                         <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
                                     </p>
@@ -371,9 +515,49 @@ async function setCalling(enabled) {
                         </ul>
                     </div>
                     <div v-if="can('inbox.send')" class="border-t border-slate-100 p-2">
-                        <div v-if="!useTemplate" class="flex items-end gap-2">
-                            <textarea v-model="text" rows="1" maxlength="4096" class="input max-h-40 min-h-[2.75rem] resize-none" placeholder="Type a message" @keydown="onKey"></textarea>
-                            <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="sending || !text.trim()" @click="sendText">Send</button>
+                        <div v-if="!useTemplate">
+                            <div v-if="file" class="mb-2 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm">
+                                <span>{{ { image: '🖼', video: '🎬', audio: '🎵', document: '📄' }[kindOf(file)] }}</span>
+                                <span class="min-w-0 flex-1 truncate">{{ file.name }} <span class="text-xs text-slate-500">({{ fmtSize(file.size) }})</span></span>
+                                <button class="text-slate-500 hover:text-red-600" title="Remove the file" @click="file = null">&times;</button>
+                            </div>
+                            <div class="mb-1 flex items-center gap-1 text-sm">
+                                <button class="rounded px-2 py-1 font-bold hover:bg-slate-100" title="Bold: *text*" @click="wrap('*')">B</button>
+                                <button class="rounded px-2 py-1 italic hover:bg-slate-100" title="Italic: _text_" @click="wrap('_')">I</button>
+                                <button class="rounded px-2 py-1 line-through hover:bg-slate-100" title="Strikethrough: ~text~" @click="wrap('~')">S</button>
+                                <button class="rounded px-2 py-1 font-mono hover:bg-slate-100" title="Monospace: ```text```" @click="wrap('```')">&lt;/&gt;</button>
+                                <span class="mx-1 h-4 w-px bg-slate-200"></span>
+                                <button class="rounded px-2 py-1 font-medium text-emerald-700 hover:bg-emerald-50" title="Ready-made messages with the customer's name filled in" @click="quickOpen ? closeQuick() : (quickOpen = true)">⚡ Quick</button>
+                                <button class="rounded px-2 py-1 hover:bg-slate-100" title="Send a photo, video, audio or document (PDF, Word, Excel...)" @click="fileInput.click()">📎 Attach</button>
+                                <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,video/mp4,video/3gpp,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" @change="onPick" />
+                                <button class="ml-auto rounded px-2 py-1 hover:bg-slate-100" :title="expanded ? 'Smaller box' : 'Bigger box'" @click="expanded = !expanded">{{ expanded ? '⤡' : '⤢' }}</button>
+                            </div>
+                            <div v-if="quickOpen" class="mb-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2">
+                                <template v-if="!quickPick">
+                                    <p v-if="!quickGroups.length" class="p-2 text-sm text-slate-500">No templates yet. Add them on the Templates page.</p>
+                                    <div v-for="[label, list] in quickGroups" :key="label" class="mb-1">
+                                        <p v-if="label" class="px-1 text-[11px] font-semibold text-slate-500 uppercase">{{ label }}</p>
+                                        <div class="max-h-40 overflow-y-auto">
+                                            <button v-for="t in list" :key="t.id" class="block w-full truncate rounded px-2 py-1.5 text-left text-sm hover:bg-white" @click="quickPick = t">{{ t.title }}</button>
+                                        </div>
+                                    </div>
+                                </template>
+                                <template v-else>
+                                    <p class="mb-1 text-xs font-semibold text-slate-500">{{ quickPick.title }} · to {{ customer }}</p>
+                                    <div class="max-h-48 overflow-y-auto rounded-xl bg-[#d9fdd3] px-3 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{{ quickText }}</div>
+                                    <p v-if="quickMissing.length" class="mt-1 text-xs text-amber-700">{{ quickMissing.join(' ') }} cannot be filled in here: use Edit and write it in.</p>
+                                    <div class="mt-2 flex gap-2">
+                                        <button class="btn-outline" @click="quickPick = null">Back</button>
+                                        <button class="btn-outline" @click="quickEdit">Edit</button>
+                                        <button class="btn ml-auto bg-emerald-600 text-white hover:bg-emerald-700" :disabled="sending || quickMissing.length > 0" @click="quickSend">{{ sending ? 'Sending...' : 'Send now' }}</button>
+                                    </div>
+                                </template>
+                            </div>
+                            <div class="flex items-end gap-2">
+                                <textarea ref="field" v-model="text" rows="1" maxlength="4096" class="input min-h-[2.75rem] resize-y" :class="expanded ? 'h-56 max-h-[60vh]' : 'max-h-[60vh]'"
+                                    :placeholder="file ? 'Add a caption (optional)' : 'Type a message'" @keydown="onKey" @paste="onPaste"></textarea>
+                                <button class="btn bg-emerald-600 text-white hover:bg-emerald-700" :disabled="sending || (!text.trim() && !file)" @click="sendText">{{ sending ? 'Sending...' : 'Send' }}</button>
+                            </div>
                         </div>
                         <p v-else-if="!canPaid" class="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
                             The free 24-hour window is closed, so a message now would be a paid template. You do not have permission for paid

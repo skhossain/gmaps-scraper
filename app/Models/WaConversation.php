@@ -35,6 +35,16 @@ class WaConversation extends Model
         return $this->belongsTo(Business::class);
     }
 
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    public function adSource(): BelongsTo
+    {
+        return $this->belongsTo(AdSource::class);
+    }
+
     public function messages(): HasMany
     {
         return $this->hasMany(WaChatMessage::class, 'wa_id', 'wa_id');

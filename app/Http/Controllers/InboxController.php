@@ -29,7 +29,7 @@ class InboxController extends Controller
 
     public function conversations(Request $request): JsonResponse
     {
-        $q = WaConversation::query()->with('business:id,name')->whereNotNull('last_message_at')
+        $q = WaConversation::query()->with('business:id,name', 'project:id,name', 'adSource:id,headline')->whereNotNull('last_message_at')
             ->orderByDesc('last_message_at')->limit(min(200, $request->integer('limit', 50) ?: 50));
         if ($s = trim((string) $request->query('search', ''))) {
             $like = '%'.addcslashes($s, '%_\\').'%';
@@ -37,6 +37,9 @@ class InboxController extends Controller
             $q->where(fn ($w) => $w->where('name', 'ilike', $like)
                 ->orWhereHas('business', fn ($b) => $b->where('name', 'ilike', $like))
                 ->when(strlen($digits) >= 4, fn ($w) => $w->orWhere('wa_id', 'like', '%'.ltrim(preg_replace('/^880/', '', $digits), '0').'%')));
+        }
+        if ($p = $request->query('project')) { // a project id, or 'none' for chats without one
+            $p === 'none' ? $q->whereNull('project_id') : $q->where('project_id', (int) $p);
         }
         if ($before = $request->query('before')) {
             $q->where('last_message_at', '<', $before);
@@ -72,6 +75,25 @@ class InboxController extends Controller
         return response()->json(['conversation' => Inbox::present($conv), 'messages' => $messages]);
     }
 
+    /**
+     * Sets or changes the project, business type and source of a chat by hand: for customers who came from the
+     * website, a Facebook page, a phone call..., or to correct what an ad set. Works before the customer has written.
+     * From now on ads leave this chat's tag alone.
+     */
+    public function tag(Request $request, string $waId): JsonResponse
+    {
+        $d = $request->validate(['project_id' => ['nullable', 'integer', 'exists:projects,id'], 'category' => ['nullable', 'string', Rule::in(array_keys(config('crm.categories')))],
+            'source' => ['nullable', 'string', Rule::in(array_keys(config('crm.sources')))]]);
+        $conv = $this->inbox->conversation(Inbox::waId($waId));
+        $before = $conv->only(['project_id', 'category', 'source']);
+        $conv->update(['project_id' => $d['project_id'] ?? null, 'category' => $d['category'] ?? null, 'source' => $d['source'] ?? null, 'tag_manual' => true]);
+        Audit::log('wa.tag', ['wa', $conv->wa_id], ['from' => $before, 'to' => $conv->only(['project_id', 'category', 'source'])]);
+        $conversation = Inbox::present($conv->fresh());
+        Realtime::send('inbox', 'wa.message', ['waId' => $conv->wa_id, 'conversation' => $conversation]);
+
+        return response()->json(['ok' => true, 'conversation' => $conversation]);
+    }
+
     public function markRead(string $waId): JsonResponse
     {
         WaConversation::where('wa_id', Inbox::waId($waId))->update(['unread' => 0]);
@@ -83,7 +105,8 @@ class InboxController extends Controller
     {
         $waId = Inbox::waId($waId);
         $data = $request->validate([
-            'text' => ['required_without:template', 'nullable', 'string', 'max:4096'],
+            'text' => ['required_without_all:template,file', 'nullable', 'string', 'max:4096'],
+            'file' => ['nullable', 'file', 'max:16384'], // KB: nginx client_max_body_size must allow it too
             'template' => ['nullable', 'array'],
             'template.name' => ['required_with:template', 'regex:/^[a-z0-9_]{1,512}$/'],
             'template.language' => ['required_with:template', 'regex:/^[a-zA-Z_]{2,10}$/'],
@@ -97,6 +120,9 @@ class InboxController extends Controller
             $t = $data['template'];
             $m = $this->inbox->sendTemplate($request->user(), $waId, $t['name'], $t['language'], $t['params'] ?? [], $t['preview'] ?? null);
             Audit::log('wa.template', ['wa', $waId], ['template' => $t['name'], 'messageId' => $m->id]);
+        } elseif ($request->hasFile('file')) {
+            $m = $this->inbox->sendFile($request->user(), $waId, $request->file('file'), $data['text'] ?? null);
+            Audit::log('wa.send_file', ['wa', $waId], ['messageId' => $m->id, 'type' => $m->type, 'name' => mb_substr((string) $m->body, 0, 200)]);
         } else {
             $m = $this->inbox->sendText($request->user(), $waId, trim($data['text']));
             Audit::log('wa.send', ['wa', $waId], ['messageId' => $m->id, 'text' => mb_substr($m->body, 0, 300)]);
@@ -106,6 +132,17 @@ class InboxController extends Controller
         Realtime::send('inbox', 'wa.message', ['waId' => $waId, 'message' => $m, 'conversation' => $conversation]); // other agents' screens
 
         return response()->json(['ok' => true, 'message' => $m, 'conversation' => $conversation]);
+    }
+
+    /** Removes one message from the CRM inbox (not from the customer's WhatsApp: that is not possible). */
+    public function destroy(WaChatMessage $message): JsonResponse
+    {
+        $this->inbox->deleteMessage($message);
+        Audit::log('wa.delete_message', ['wa', $message->wa_id], ['messageId' => $message->id, 'direction' => $message->direction, 'type' => $message->type,
+            'text' => mb_substr((string) $message->body, 0, 300)]);
+        Realtime::send('inbox', 'wa.deleted', ['waId' => $message->wa_id, 'id' => $message->id, 'conversation' => Inbox::present(WaConversation::find($message->wa_id))]);
+
+        return response()->json(['ok' => true, 'conversation' => Inbox::present(WaConversation::find($message->wa_id))]);
     }
 
     /** Media the customer sent (photo, voice note, document), fetched from Meta on demand. */

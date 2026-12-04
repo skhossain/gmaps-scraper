@@ -3,6 +3,7 @@
 namespace App\Services\WhatsApp;
 
 use App\Exceptions\WhatsAppException;
+use App\Models\AdSource;
 use App\Models\Business;
 use App\Models\Message;
 use App\Models\User;
@@ -65,12 +66,13 @@ class Inbox
     /** The conversation as the inbox page shows it. */
     public static function present(WaConversation $c): array
     {
-        $c->loadMissing('business:id,name');
+        $c->loadMissing('business:id,name', 'project:id,name', 'adSource:id,headline');
 
         return [
             'wa_id' => $c->wa_id, 'name' => $c->name, 'business_id' => $c->business_id, 'business_name' => $c->business?->name,
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
             'unread' => $c->unread, 'window_open' => $c->windowOpen(), 'call_permission' => $c->call_permission,
+            'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
         ];
     }
 
@@ -105,6 +107,7 @@ class Inbox
         $conv = $this->conversation($waId, $contact['profile']['name'] ?? null);
         $type = $msg['type'] ?? 'unknown';
         $media = in_array($type, self::MEDIA_TYPES, true) ? ($msg[$type] ?? null) : null;
+        $this->applyReferral($conv, $msg['referral'] ?? null);
         $reply = $type === 'interactive' && ($msg['interactive']['type'] ?? '') === 'call_permission_reply' ? $msg['interactive']['call_permission_reply'] : null;
         if ($reply) {
             $conv->update([
@@ -120,6 +123,24 @@ class Inbox
         ]);
 
         return ['conversation' => $conv->fresh(), 'message' => $message];
+    }
+
+    /**
+     * A customer who tapped a Click-to-WhatsApp ad arrives with the ad's id. Remember the ad (so an admin can map it to
+     * a project + category once) and put the conversation into that project/category when the ad is already mapped.
+     */
+    private function applyReferral(WaConversation $conv, ?array $ref): void
+    {
+        if (! $ref || empty($ref['source_id'])) {
+            return;
+        }
+        $src = AdSource::firstOrCreate(['source_id' => (string) $ref['source_id']], [
+            'source_type' => $ref['source_type'] ?? null, 'headline' => mb_substr((string) ($ref['headline'] ?? ''), 0, 200) ?: null,
+            'source_url' => $ref['source_url'] ?? null,
+        ]);
+        // A tag an agent set by hand is never overridden by an ad.
+        $auto = $conv->tag_manual ? [] : ['source' => 'ad'] + ($src->project_id ? ['project_id' => $src->project_id] : []) + ($src->category ? ['category' => $src->category] : []);
+        $conv->update(['ad_source_id' => $src->id] + $auto);
     }
 
     /** Text shown for any incoming message type. */
@@ -167,6 +188,50 @@ class Inbox
 
         return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => 'text', 'body' => $text, 'wa_message_id' => $wamid,
             'status' => 'sent', 'user_id' => $user->id, 'crm_message_id' => $this->logToCrm($conv, $text, $user, $wamid)]);
+    }
+
+    /** Meta's limits per kind: image 5 MB, video / audio 16 MB, document 100 MB (this app caps every upload at 16 MB). */
+    private const SEND_LIMITS = ['image' => 5, 'video' => 16, 'audio' => 16, 'document' => 16];
+
+    /** Sends a photo, video, voice/audio file or document (with an optional caption) inside the free 24-hour window. */
+    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption): WaChatMessage
+    {
+        $conv = $this->conversation($waId);
+        if (! $conv->windowOpen()) {
+            throw new WhatsAppException('The 24-hour window is closed: files can only be sent while the customer has written in the last 24 hours.');
+        }
+        $mime = strtolower(strtok((string) $file->getMimeType(), ';') ?: 'application/octet-stream');
+        $type = match (true) {
+            in_array($mime, ['image/jpeg', 'image/png'], true) => 'image',
+            in_array($mime, ['video/mp4', 'video/3gpp'], true) => 'video',
+            in_array($mime, ['audio/aac', 'audio/mp4', 'audio/mpeg', 'audio/amr', 'audio/ogg'], true) => 'audio',
+            str_starts_with($mime, 'image/') || str_starts_with($mime, 'video/') || str_starts_with($mime, 'audio/') => throw new WhatsAppException(
+                "WhatsApp does not accept this kind of file ({$mime}). Photos: JPG or PNG. Video: MP4. Audio: MP3, AAC, AMR, OGG, M4A."),
+            default => 'document',
+        };
+        if ($file->getSize() > self::SEND_LIMITS[$type] * 1048576) {
+            throw new WhatsAppException(ucfirst($type).' files can be at most '.self::SEND_LIMITS[$type].' MB.');
+        }
+        $name = mb_substr(preg_replace('/[\r\n\/\\\\]+/', '_', $file->getClientOriginalName() ?: 'file'), 0, 200);
+        $caption = $type === 'audio' ? null : mb_substr(trim((string) $caption), 0, 1024);
+        $mediaId = $this->client->uploadMedia($file->getRealPath(), $mime, $name);
+        $wamid = $this->client->sendMedia($waId, $type, $mediaId, $caption, $name);
+        $body = $caption ?: ($type === 'document' ? $name : null);
+
+        return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => $type, 'body' => $body, 'media_id' => $mediaId, 'media_mime' => $mime,
+            'wa_message_id' => $wamid, 'status' => 'sent', 'user_id' => $user->id,
+            'crm_message_id' => $this->logToCrm($conv, '['.$type.'] '.($body ?? ''), $user, $wamid)]);
+    }
+
+    /** Removes a message from this CRM inbox only: WhatsApp has no way to take it back from the customer's phone. */
+    public function deleteMessage(WaChatMessage $m): void
+    {
+        DB::transaction(function () use ($m) {
+            $m->delete();
+            $last = WaChatMessage::where('wa_id', $m->wa_id)->orderByDesc('id')->first();
+            WaConversation::where('wa_id', $m->wa_id)->update(['last_preview' => $last
+                ? mb_substr(($last->direction === 'out' ? 'You: ' : '').($last->body ?: "[{$last->type}]"), 0, 120) : null]);
+        });
     }
 
     public function sendTemplate(User $user, string $waId, string $name, string $language, array $params, ?string $preview): WaChatMessage

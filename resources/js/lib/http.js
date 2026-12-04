@@ -29,9 +29,10 @@ export async function api(method, url, body, { keepalive = false } = {}) {
             Accept: 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
             'X-XSRF-TOKEN': xsrf(),
-            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+            // A FormData body (file upload) sets its own multipart Content-Type.
+            ...(body === undefined || body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 || res.status === 419) {

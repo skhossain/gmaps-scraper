@@ -52,6 +52,38 @@ class WhatsAppClient
         return $this->phone('messages', ['to' => $to, 'type' => 'template', 'template' => ['name' => $name, 'language' => ['code' => $language], 'components' => $components]])['messages'][0]['id'] ?? null;
     }
 
+    /** Uploads a file to Meta and returns its media id (valid 30 days), to send with sendMedia(). */
+    public function uploadMedia(string $path, string $mime, string $filename): string
+    {
+        if (! $this->configured()) {
+            throw new WhatsAppException('WhatsApp API is not configured (set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID in .env).');
+        }
+        $url = 'https://graph.facebook.com/'.config('whatsapp.api_version').'/'.config('whatsapp.phone_number_id').'/media';
+        try {
+            $res = $this->http()->timeout(120)->attach('file', fopen($path, 'r'), $filename, ['Content-Type' => $mime])
+                ->post($url, ['messaging_product' => 'whatsapp', 'type' => $mime]);
+        } catch (ConnectionException $e) {
+            throw new WhatsAppException('Could not reach WhatsApp: '.$e->getMessage(), httpStatus: 0);
+        }
+        if ($res->failed() || ! $res->json('id')) {
+            $e = $res->json('error') ?? [];
+            throw new WhatsAppException($e['error_user_msg'] ?? $e['error_data']['details'] ?? $e['message'] ?? 'Upload failed: HTTP '.$res->status(),
+                isset($e['code']) ? (int) $e['code'] : null, $res->status());
+        }
+
+        return (string) $res->json('id');
+    }
+
+    /** @param  string  $type  image | video | audio | document (a caption is not allowed on audio) */
+    public function sendMedia(string $to, string $type, string $mediaId, ?string $caption, ?string $filename): ?string
+    {
+        $media = ['id' => $mediaId]
+            + ($caption !== null && $caption !== '' && $type !== 'audio' ? ['caption' => $caption] : [])
+            + ($type === 'document' && $filename ? ['filename' => $filename] : []);
+
+        return $this->phone('messages', ['recipient_type' => 'individual', 'to' => $to, 'type' => $type, $type => $media])['messages'][0]['id'] ?? null;
+    }
+
     /** Downloads a received media file. Meta's download links expire after a few minutes, so fetch on demand. */
     public function downloadMedia(string $mediaId): array
     {

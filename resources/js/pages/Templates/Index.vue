@@ -5,12 +5,12 @@ import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
 import { fillTemplate, TEMPLATE_FIELDS } from '@/lib/messaging';
 
-const props = defineProps({ templates: Array, settings: Object, minDelayRange: Array, sample: Object });
+const props = defineProps({ templates: Array, settings: Object, minDelayRange: Array, sample: Object, projects: Array, categories: Object, adSources: Array });
 const { can } = useAuth();
 
 const list = ref([...props.templates]);
 const s = reactive({ ...props.settings });
-const notice = reactive({ mode: '', contact: '', delay: '', tpl: '' });
+const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '' });
 function flash(key, text) {
     notice[key] = text;
     setTimeout(() => (notice[key] = ''), 2500);
@@ -29,7 +29,10 @@ async function save(fields, key) {
 
 /* ---------- templates ---------- */
 const editingId = ref(null);
-const form = reactive({ title: '', body: '' });
+const form = reactive({ title: '', body: '', category: '', project_id: '' });
+const filterCat = ref('');
+const shown = computed(() => (filterCat.value ? list.value.filter((t) => (filterCat.value === '-' ? !t.category : t.category === filterCat.value)) : list.value));
+const projectName = (id) => projectList.value.find((p) => p.id === id)?.name;
 const bodyEl = ref(null);
 const sampleData = computed(() => ({
     ...(props.sample || { name: 'Rahman Tiles', phone: '01712345678', address: 'House 12, Road 4, Dhanmondi', business_type: 'Tiles showroom', district: 'Dhaka', thana: 'Dhanmondi', map_url: 'https://www.google.com/maps/place/...' }),
@@ -45,20 +48,21 @@ function insert(key) {
 }
 function edit(t) {
     editingId.value = t.id;
-    Object.assign(form, { title: t.title, body: t.body });
+    Object.assign(form, { title: t.title, body: t.body, category: t.category || '', project_id: t.project_id || '' });
     window.scrollTo({ top: bodyEl.value.getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth' });
 }
 function resetForm() {
     editingId.value = null;
-    Object.assign(form, { title: '', body: '' });
+    Object.assign(form, { title: '', body: '', category: '', project_id: '' });
 }
 async function reloadList() {
     list.value = (await api('GET', '/api/templates')).templates;
 }
 async function saveTemplate() {
     try {
-        if (editingId.value) await api('PUT', `/api/templates/${editingId.value}`, form);
-        else await api('POST', '/api/templates', form);
+        const payload = { ...form, category: form.category || null, project_id: form.project_id || null };
+        if (editingId.value) await api('PUT', `/api/templates/${editingId.value}`, payload);
+        else await api('POST', '/api/templates', payload);
         flash('tpl', 'Saved');
         if (!editingId.value) resetForm();
         reloadList();
@@ -66,6 +70,37 @@ async function saveTemplate() {
         flash('tpl', e.message);
     }
 }
+/* ---------- projects and Click-to-WhatsApp ads ---------- */
+const projectList = ref([...props.projects]);
+const ads = ref(props.adSources.map((a) => ({ ...a, project_id: a.project_id || '', category: a.category || '' })));
+const newProject = ref('');
+async function addProject() {
+    if (!newProject.value.trim()) return;
+    try {
+        const d = await api('POST', '/api/projects', { name: newProject.value });
+        projectList.value.push({ ...d.project, active: true });
+        newProject.value = '';
+        flash('proj', 'Saved');
+    } catch (e) { flash('proj', e.message); }
+}
+async function renameProject(p) {
+    const name = prompt('Project name', p.name);
+    if (!name || name === p.name) return;
+    try { await api('PUT', `/api/projects/${p.id}`, { name, active: p.active }); p.name = name; } catch (e) { flash('proj', e.message); }
+}
+async function removeProject(p) {
+    if (!confirm(`Delete project "${p.name}"? Its chats, templates and ads stay, just without a project.`)) return;
+    await api('DELETE', `/api/projects/${p.id}`).catch((e) => flash('proj', e.message));
+    projectList.value = projectList.value.filter((x) => x.id !== p.id);
+    [...ads.value, ...list.value].forEach((x) => { if (x.project_id === p.id) x.project_id = ''; });
+}
+async function mapAd(a) {
+    try {
+        const d = await api('PUT', `/api/ad-sources/${a.id}`, { project_id: a.project_id || null, category: a.category || null });
+        flash('proj', d.conversations ? `Saved. ${d.conversations} chat(s) filed.` : 'Saved');
+    } catch (e) { flash('proj', e.message); }
+}
+
 /** Sends one of our templates to Meta for approval, so it can be used outside the 24-hour window. */
 async function submitMeta(t) {
     const name = prompt('Template name for Meta (lowercase letters, numbers, underscore), e.g. shop_offer_1', '');
@@ -86,7 +121,7 @@ async function remove(t) {
     if (editingId.value === t.id) resetForm();
     reloadList();
 }
-const ok = (text) => text === 'Saved';
+const ok = (text) => text.startsWith('Saved');
 
 /* ---------- database backup (settings.manage) ---------- */
 const backup = ref(null);
@@ -167,6 +202,16 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                 </div>
                 <div class="space-y-4">
                     <div><label class="mb-1 block text-sm font-medium">Template name</label><input v-model="form.title" class="input" maxlength="100" placeholder="e.g. First offer" /></div>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <label class="mb-1 block text-sm font-medium">Business type</label>
+                            <select v-model="form.category" class="input"><option value="">Any (shown for every chat)</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option></select>
+                        </div>
+                        <div>
+                            <label class="mb-1 block text-sm font-medium">Project</label>
+                            <select v-model="form.project_id" class="input"><option value="">Any project</option><option v-for="p in projectList" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+                        </div>
+                    </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium">Message</label>
                         <textarea ref="bodyEl" v-model="form.body" rows="8" maxlength="2000" class="input" placeholder="Hello {name}, ..."></textarea>
@@ -188,9 +233,12 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                 </div>
             </section>
             <section class="card lg:col-span-2">
-                <h2 class="mb-4 text-base font-semibold">Saved templates</h2>
+                <div class="mb-4 flex items-center justify-between gap-2">
+                    <h2 class="text-base font-semibold">Saved templates</h2>
+                    <select v-model="filterCat" class="input w-auto text-sm"><option value="">All types</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option><option value="-">No type</option></select>
+                </div>
                 <ul class="space-y-3">
-                    <li v-for="t in list" :key="t.id" class="rounded-lg border border-slate-200 p-3" :class="{ 'border-brand-600': t.id === editingId }">
+                    <li v-for="t in shown" :key="t.id" class="rounded-lg border border-slate-200 p-3" :class="{ 'border-brand-600': t.id === editingId }">
                         <div class="mb-1 flex items-center justify-between gap-2">
                             <strong class="text-sm">{{ t.title }}</strong>
                             <div class="flex gap-3 text-xs">
@@ -199,11 +247,50 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                                 <button class="text-red-600 hover:underline" @click="remove(t)">Delete</button>
                             </div>
                         </div>
+                        <p v-if="t.category || t.project_id" class="mb-1 flex flex-wrap gap-1 text-[11px]">
+                            <span v-if="t.category" class="rounded-full bg-brand-50 px-2 py-0.5 font-semibold text-brand-700">{{ categories[t.category] || t.category }}</span>
+                            <span v-if="t.project_id && projectName(t.project_id)" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ projectName(t.project_id) }}</span>
+                        </p>
                         <p class="text-sm whitespace-pre-wrap text-slate-600">{{ t.body }}</p>
                     </li>
                 </ul>
-                <p v-if="!list.length" class="text-sm text-slate-500">No templates yet. Without one, messages start with "Hello {name}".</p>
+                <p v-if="!shown.length" class="text-sm text-slate-500">No templates here yet. Without one, messages start with "Hello {name}".</p>
             </section>
         </div>
+
+        <section v-if="can('settings.manage')" class="card">
+            <h2 class="text-base font-semibold">Projects &amp; Click-to-WhatsApp ads</h2>
+            <p class="mt-1 text-sm text-slate-500">
+                Add each business you run ads for. When a customer taps a Click-to-WhatsApp ad, Meta sends the ad's id with their first message;
+                it appears below once, and you choose its project and business type here. After that every customer from that ad is filed automatically.
+            </p>
+            <div class="mt-4 flex flex-wrap items-center gap-2">
+                <input v-model="newProject" class="input max-w-xs" maxlength="100" placeholder="New project name" @keydown.enter="addProject" />
+                <button class="btn-primary" @click="addProject">Add project</button>
+                <span class="text-sm" :class="ok(notice.proj) ? 'text-emerald-600' : 'text-red-600'">{{ notice.proj }}</span>
+            </div>
+            <ul class="mt-3 flex flex-wrap gap-2">
+                <li v-for="p in projectList" :key="p.id" class="flex items-center gap-2 rounded-full border border-slate-200 px-3 py-1 text-sm">
+                    {{ p.name }}
+                    <button class="text-xs text-brand-600 hover:underline" @click="renameProject(p)">Rename</button>
+                    <button class="text-xs text-red-600 hover:underline" @click="removeProject(p)">Delete</button>
+                </li>
+            </ul>
+            <h3 class="mt-6 mb-2 text-sm font-semibold">Ads seen so far</h3>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="text-xs text-slate-500 uppercase"><tr><th class="py-1 pr-3">Ad</th><th class="py-1 pr-3">Project</th><th class="py-1 pr-3">Business type</th><th></th></tr></thead>
+                    <tbody>
+                        <tr v-for="a in ads" :key="a.id" class="border-t border-slate-100">
+                            <td class="py-2 pr-3"><span class="font-medium">{{ a.headline || 'Ad ' + a.source_id }}</span><br /><span class="text-xs text-slate-400">{{ a.source_id }}</span></td>
+                            <td class="py-2 pr-3"><select v-model="a.project_id" class="input w-auto"><option value="">-</option><option v-for="p in projectList" :key="p.id" :value="p.id">{{ p.name }}</option></select></td>
+                            <td class="py-2 pr-3"><select v-model="a.category" class="input w-auto"><option value="">-</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option></select></td>
+                            <td class="py-2"><button class="btn-primary" @click="mapAd(a)">Save</button></td>
+                        </tr>
+                    </tbody>
+                </table>
+                <p v-if="!ads.length" class="py-3 text-sm text-slate-500">No ads yet. They appear here after the first customer taps a Click-to-WhatsApp ad.</p>
+            </div>
+        </section>
     </AppLayout>
 </template>
