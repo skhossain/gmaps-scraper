@@ -44,26 +44,59 @@ class CallController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    /** Plays a recording (from this server while it is still here, otherwise from R2). */
+    /**
+     * Plays a recording (from this server while it is still here, otherwise from R2). Served as a real file so the
+     * browser/app can ask for byte ranges (HTTP 206): the Android WebView will not play an audio file that cannot
+     * be ranged, while desktop Chrome plays a plain 200 stream.
+     */
     public function recording(Request $request, WaCall $call)
     {
         abort_unless(in_array($call->recording_status, ['recording', 'local', 'uploaded'], true), 404, 'No recording for this call.');
-        Audit::log('call.recording_play', ['wa', $call->wa_id], ['callId' => $call->wa_call_id]);
-        $local = Recordings::localPath($call);
-        [$disk, $path] = $call->recording_status === 'uploaded' ? [Storage::disk('r2'), $call->recording_path] : [Storage::disk('local'), $local];
-        abort_unless($disk->exists($path), 404, 'The recording file is missing.');
+        $range = (string) $request->header('Range');
+        if ($range === '' || str_starts_with($range, 'bytes=0-')) { // players send several range requests per play
+            Audit::log('call.recording_play', ['wa', $call->wa_id], ['callId' => $call->wa_call_id]);
+        }
+        $file = $this->recordingFile($call);
 
-        return response()->stream(function () use ($disk, $path) {
-            $s = $disk->readStream($path);
-            fpassthru($s);
-            fclose($s);
-        }, 200, [
+        return response()->file($file, [
             'Content-Type' => $call->recording_mime ?: 'audio/webm',
-            'Content-Length' => (string) $disk->size($path),
             'Content-Disposition' => 'inline; filename="call-'.$call->id.'.webm"',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    /** Absolute path of the recording on this server; a recording that lives in R2 is fetched once into a small cache. */
+    private function recordingFile(WaCall $call): string
+    {
+        if ($call->recording_status !== 'uploaded') {
+            $local = Storage::disk('local');
+            abort_unless($local->exists(Recordings::localPath($call)), 404, 'The recording file is missing.');
+
+            return $local->path(Recordings::localPath($call));
+        }
+        $dir = storage_path('app/private/recording-cache');
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        foreach (glob($dir.'/*.webm') ?: [] as $old) { // keep the cache small
+            if (filemtime($old) < time() - 86400) {
+                @unlink($old);
+            }
+        }
+        $file = "{$dir}/{$call->id}.webm";
+        if (! is_file($file)) {
+            $r2 = Storage::disk('r2');
+            abort_unless($r2->exists($call->recording_path), 404, 'The recording file is missing.');
+            $in = $r2->readStream($call->recording_path);
+            $out = fopen($file.'.part', 'wb');
+            stream_copy_to_stream($in, $out);
+            fclose($in);
+            fclose($out);
+            rename($file.'.part', $file);
+        }
+
+        return $file;
     }
 
     public function setRecording(Request $request): JsonResponse

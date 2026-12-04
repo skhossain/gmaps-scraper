@@ -69,6 +69,11 @@ class RecordingAndBackupTest extends TestCase
         $res->assertOk()->assertHeader('Content-Type', 'audio/webm');
         $this->assertSame('AAAABBBB', $res->streamedContent());
         $this->assertTrue(AuditLog::where('action', 'call.recording_play')->where('username', 'manager')->exists());
+
+        // The Android WebView only plays audio it can ask for in pieces (HTTP Range).
+        $part = $this->actingAs($this->user(['calls.recordings'], 'manager2'))->get("/api/call-recordings/{$call->id}", ['Range' => 'bytes=4-7']);
+        $part->assertStatus(206)->assertHeader('Content-Range', 'bytes 4-7/8');
+        $this->assertSame('BBBB', $part->streamedContent());
     }
 
     public function test_without_r2_the_recording_stays_on_the_server_until_r2_is_set(): void

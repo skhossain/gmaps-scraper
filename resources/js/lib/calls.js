@@ -9,6 +9,7 @@ import { api, upload } from '@/lib/http';
 export const callState = reactive({
     notice: '',       // e.g. "Answered by rahim" when a colleague took the call
     ringing: [],      // [{ callId, waId, name }] incoming calls ringing now
+    speaker: false,   // loudspeaker (Android app only; a call starts on the earpiece)
     current: null,    // { callId, direction, waId, name, state: 'outgoing'|'connecting'|'active', answeredAt, muted }
     error: '',
     dismissed: new Set(), // calls this device stopped ringing for (colleagues may still answer)
@@ -140,6 +141,7 @@ function cleanup() {
     pc = mic = null;
     if (remoteAudio) remoteAudio.srcObject = null;
     callState.current = null;
+    callState.speaker = false;
     updateRing();
 }
 
@@ -214,6 +216,13 @@ export async function hangup() {
     cleanup();
     if (ownsCall(c)) await api('POST', `/api/calls/${encodeURIComponent(c.callId)}/hangup`).catch(() => {});
 }
+
+export function toggleSpeaker() {
+    callState.speaker = !callState.speaker;
+    window.Capacitor?.Plugins?.CallAlerts?.setSpeaker?.({ on: callState.speaker }).catch(() => {});
+}
+/** Only the Android app can switch between earpiece and loudspeaker. */
+export const canSwitchSpeaker = () => !!window.Capacitor?.Plugins?.CallAlerts?.setSpeaker;
 
 export function toggleMute() {
     const c = callState.current;

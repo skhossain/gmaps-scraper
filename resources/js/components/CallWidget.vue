@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { callState, answer, reject, dismiss, hangup, toggleMute } from '@/lib/calls';
+import { callState, answer, reject, dismiss, hangup, toggleMute, toggleSpeaker, canSwitchSpeaker } from '@/lib/calls';
 
 // The floating call panel (a bottom sheet on phones), on every page.
 const visibleRinging = computed(() => (callState.current ? [] : callState.ringing.filter((r) => !callState.dismissed.has(r.callId))));
@@ -34,6 +34,7 @@ const status = computed(() => ({ outgoing: 'Calling...', connecting: 'Connecting
                     </div>
                 </div>
                 <div class="mt-3 flex gap-2">
+                    <button v-if="canSwitchSpeaker() && callState.current.state === 'active'" class="btn-outline flex-1" @click="toggleSpeaker">{{ callState.speaker ? 'Earpiece' : 'Speaker' }}</button>
                     <button v-if="callState.current.state === 'active'" class="btn-outline flex-1" @click="toggleMute">{{ callState.current.muted ? 'Unmute' : 'Mute' }}</button>
                     <button class="btn flex-1 bg-red-600 text-white hover:bg-red-700" @click="hangup">{{ callState.current.state === 'outgoing' ? 'Cancel' : 'Hang up' }}</button>
                 </div>
