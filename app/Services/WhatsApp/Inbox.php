@@ -222,13 +222,20 @@ class Inbox
     private const SEND_LIMITS = ['image' => 5, 'video' => 16, 'audio' => 16, 'document' => 16];
 
     /** Sends a photo, video, voice/audio file or document (with an optional caption) inside the free 24-hour window. */
-    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption): WaChatMessage
+    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption, bool $voice = false): WaChatMessage
     {
         $conv = $this->conversation($waId);
         if (! $conv->windowOpen()) {
             throw new WhatsAppException('The 24-hour window is closed: files can only be sent while the customer has written in the last 24 hours.');
         }
-        $mime = strtolower(strtok((string) $file->getMimeType(), ';') ?: 'application/octet-stream');
+        $path = $file->getRealPath();
+        $temp = null;
+        if ($voice) { // recorded in the browser (webm / mp4): WhatsApp only plays OGG-Opus as a voice message
+            $path = $temp = $this->toOggOpus($path);
+            $mime = 'audio/ogg';
+        } else {
+            $mime = strtolower(strtok((string) $file->getMimeType(), ';') ?: 'application/octet-stream');
+        }
         $type = match (true) {
             in_array($mime, ['image/jpeg', 'image/png'], true) => 'image',
             in_array($mime, ['video/mp4', 'video/3gpp'], true) => 'video',
@@ -240,9 +247,13 @@ class Inbox
         if ($file->getSize() > self::SEND_LIMITS[$type] * 1048576) {
             throw new WhatsAppException(ucfirst($type).' files can be at most '.self::SEND_LIMITS[$type].' MB.');
         }
-        $name = mb_substr(preg_replace('/[\r\n\/\\\\]+/', '_', $file->getClientOriginalName() ?: 'file'), 0, 200);
+        $name = $voice ? 'voice-'.now()->format('Ymd-His').'.ogg' : mb_substr(preg_replace('/[\r\n\/\\\\]+/', '_', $file->getClientOriginalName() ?: 'file'), 0, 200);
         $caption = $type === 'audio' ? null : mb_substr(trim((string) $caption), 0, 1024);
-        $mediaId = $this->client->uploadMedia($file->getRealPath(), $mime, $name);
+        try {
+            $mediaId = $this->client->uploadMedia($path, $mime, $name);
+        } finally {
+            $temp && @unlink($temp);
+        }
         $wamid = $this->client->sendMedia($waId, $type, $mediaId, $caption, $name);
         $body = $caption ?: ($type === 'document' ? $name : null);
 
@@ -252,6 +263,19 @@ class Inbox
         ChatMedia::queue($message);
 
         return $message;
+    }
+
+    /** Converts a browser recording to OGG-Opus with ffmpeg; returns the path of the new temp file. */
+    private function toOggOpus(string $in): string
+    {
+        $out = tempnam(sys_get_temp_dir(), 'voice').'.ogg';
+        $r = \Illuminate\Support\Facades\Process::timeout(60)->run(['ffmpeg', '-y', '-i', $in, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1', $out]);
+        if ($r->failed() || ! is_file($out) || filesize($out) < 100) {
+            @unlink($out);
+            throw new WhatsAppException('Could not convert the voice recording (is ffmpeg installed on the server?).');
+        }
+
+        return $out;
     }
 
     /** Removes a message from this CRM inbox only: WhatsApp has no way to take it back from the customer's phone. */

@@ -151,7 +151,7 @@ class InboxController extends Controller
             $m = $this->inbox->sendTemplate($request->user(), $waId, $t['name'], $t['language'], $t['params'] ?? [], $t['preview'] ?? null);
             Audit::log('wa.template', ['wa', $waId], ['template' => $t['name'], 'messageId' => $m->id]);
         } elseif ($request->hasFile('file')) {
-            $m = $this->inbox->sendFile($request->user(), $waId, $request->file('file'), $data['text'] ?? null);
+            $m = $this->inbox->sendFile($request->user(), $waId, $request->file('file'), $data['text'] ?? null, $request->boolean('voice'));
             Audit::log('wa.send_file', ['wa', $waId], ['messageId' => $m->id, 'type' => $m->type, 'name' => mb_substr((string) $m->body, 0, 200)]);
         } else {
             $m = $this->inbox->sendText($request->user(), $waId, trim($data['text']));

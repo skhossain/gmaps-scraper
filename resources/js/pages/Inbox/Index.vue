@@ -148,6 +148,71 @@ function setFile(f) {
     if (!kind) return (sendError.value = 'WhatsApp accepts photos as JPG or PNG and videos as MP4. Send other files as a document.');
     if (f.size > LIMITS[kind] * 1048576) return (sendError.value = `${kind[0].toUpperCase() + kind.slice(1)} files can be at most ${LIMITS[kind]} MB.`);
     file.value = f;
+    isVoice.value = false;
+}
+/* ---------- voice message: record, listen, send ---------- */
+const isVoice = ref(false);      // the waiting file is a recording (the server converts it to a WhatsApp voice note)
+const rec = reactive({ on: false, secs: 0 });
+const voiceUrl = computed(() => (isVoice.value && file.value ? URL.createObjectURL(file.value) : ''));
+let recorder = null, recStream = null, recTimer = null, recChunks = [], recCancel = false;
+async function startRecording() {
+    sendError.value = '';
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return (sendError.value = 'This browser cannot record audio (it needs https).');
+    try {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+        return (sendError.value = 'Microphone is blocked. Allow the microphone for this site in the browser settings.');
+    }
+    const type = ['audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    recorder = new MediaRecorder(recStream, type ? { mimeType: type } : undefined);
+    recChunks = []; recCancel = false;
+    recorder.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
+    recorder.onstop = () => {
+        clearInterval(recTimer);
+        recStream?.getTracks().forEach((t) => t.stop());
+        rec.on = false;
+        if (recCancel || !recChunks.length) return;
+        const mime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(recChunks, { type: mime });
+        if (blob.size > LIMITS.audio * 1048576) return (sendError.value = 'The recording is too long (16 MB at most).');
+        file.value = new File([blob], 'voice-message.' + (mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm'), { type: mime });
+        isVoice.value = true;
+    };
+    recorder.start();
+    rec.on = true; rec.secs = 0;
+    recTimer = setInterval(() => { if (++rec.secs >= 600) stopRecording(); }, 1000); // 10 minutes at most
+}
+function stopRecording() { if (recorder?.state === 'recording') recorder.stop(); }
+function cancelRecording() { recCancel = true; stopRecording(); }
+const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+onBeforeUnmount(() => { recCancel = true; stopRecording(); });
+
+/* ---------- voice typing: speak and the words appear in the message box (Chrome / Edge / Android) ---------- */
+const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
+const dictating = ref(false);
+const dictLang = ref((typeof localStorage !== 'undefined' && localStorage.getItem('inbox.dictLang')) || 'bn-BD');
+let recog = null;
+function toggleDictation() {
+    if (dictating.value) return recog?.stop();
+    sendError.value = '';
+    recog = new SR();
+    recog.lang = dictLang.value;
+    recog.continuous = true;
+    recog.interimResults = false;
+    recog.onresult = (e) => {
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+            if (e.results[i].isFinal) text.value += (text.value && !/\s$/.test(text.value) ? ' ' : '') + e.results[i][0].transcript.trim();
+        }
+    };
+    recog.onerror = (e) => { if (e.error === 'not-allowed') sendError.value = 'Microphone is blocked. Allow it for this site.'; else if (e.error === 'network') sendError.value = 'Voice typing needs an internet connection.'; };
+    recog.onend = () => { dictating.value = false; };
+    recog.start();
+    dictating.value = true;
+}
+function switchDictLang() {
+    dictLang.value = dictLang.value === 'bn-BD' ? 'en-US' : 'bn-BD';
+    localStorage.setItem('inbox.dictLang', dictLang.value);
+    if (dictating.value) { recog?.stop(); }
 }
 const onPick = (e) => { setFile(e.target.files?.[0]); e.target.value = ''; };
 const onPaste = (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) { e.preventDefault(); setFile(f); } };
@@ -171,10 +236,12 @@ async function sendText() {
             payload = new FormData();
             payload.append('file', file.value);
             if (body) payload.append('text', body);
+            if (isVoice.value) payload.append('voice', '1');
         }
         const d = await api('POST', `/api/inbox/${current.value}/messages`, payload);
         text.value = '';
         file.value = null;
+        isVoice.value = false;
         conv.value = d.conversation;
         appendMessage(d.message);
         loadList();
@@ -566,7 +633,8 @@ async function setCalling(enabled) {
                         <div v-if="!useTemplate">
                             <div v-if="file" class="mb-2 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm">
                                 <span>{{ { image: '🖼', video: '🎬', audio: '🎵', document: '📄' }[kindOf(file)] }}</span>
-                                <span class="min-w-0 flex-1 truncate">{{ file.name }} <span class="text-xs text-slate-500">({{ fmtSize(file.size) }})</span></span>
+                                <audio v-if="voiceUrl" :src="voiceUrl" controls class="h-8 min-w-0 flex-1"></audio>
+                                <span v-else class="min-w-0 flex-1 truncate">{{ file.name }} <span class="text-xs text-slate-500">({{ fmtSize(file.size) }})</span></span>
                                 <button class="text-slate-500 hover:text-red-600" title="Remove the file" @click="file = null">&times;</button>
                             </div>
                             <div class="mb-1 flex items-center gap-1 text-sm">
@@ -578,6 +646,16 @@ async function setCalling(enabled) {
                                 <button class="rounded px-2 py-1 font-medium text-emerald-700 hover:bg-emerald-50" title="Ready-made messages with the customer's name filled in" @click="quickOpen ? closeQuick() : (quickOpen = true)">⚡ Quick</button>
                                 <button class="rounded px-2 py-1 hover:bg-slate-100" title="Send a photo, video, audio or document (PDF, Word, Excel...)" @click="fileInput.click()">📎 Attach</button>
                                 <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,video/mp4,video/3gpp,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" @change="onPick" />
+                                <template v-if="!rec.on">
+                                    <button class="rounded px-2 py-1 hover:bg-slate-100" title="Record a voice message" @click="startRecording">🎤 Voice</button>
+                                    <button v-if="SR" class="rounded px-2 py-1 hover:bg-slate-100" :class="{ 'animate-pulse bg-red-50 text-red-600': dictating }" :title="dictating ? 'Stop voice typing' : 'Voice typing: speak and the words are typed'" @click="toggleDictation">{{ dictating ? '⏹ Typing…' : '🗣 Type' }}</button>
+                                    <button v-if="SR" class="rounded px-1.5 py-1 text-xs text-slate-500 hover:bg-slate-100" title="Voice typing language (tap to switch)" @click="switchDictLang">{{ dictLang === 'bn-BD' ? 'বাং' : 'EN' }}</button>
+                                </template>
+                                <template v-else>
+                                    <span class="flex items-center gap-1 rounded bg-red-50 px-2 py-1 font-medium text-red-600"><span class="h-2 w-2 animate-pulse rounded-full bg-red-600"></span>{{ mmss(rec.secs) }}</span>
+                                    <button class="rounded bg-red-600 px-2 py-1 font-medium text-white" @click="stopRecording">■ Stop</button>
+                                    <button class="rounded px-2 py-1 text-slate-500 hover:bg-slate-100" @click="cancelRecording">Cancel</button>
+                                </template>
                                 <button class="ml-auto rounded px-2 py-1 hover:bg-slate-100" :title="expanded ? 'Smaller box' : 'Bigger box'" @click="expanded = !expanded">{{ expanded ? '⤡' : '⤢' }}</button>
                             </div>
                             <div v-if="quickOpen" class="mb-2 rounded-lg border border-emerald-200 bg-emerald-50/50 p-2">
