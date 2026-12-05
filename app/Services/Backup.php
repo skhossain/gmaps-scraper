@@ -13,7 +13,7 @@ use Symfony\Component\Process\Process;
  *
  * pg_dump in custom format (compressed, restorable table by table with pg_restore) is uploaded as
  *   <R2_PREFIX>backups/2026-11-30T10-05-00Z.dump
- * Old ones are pruned: the newest `keep_recent`, plus the newest of each day for `keep_days` days.
+ * Old ones are pruned: only the newest `keep_recent` (default 2) stay; `keep_days` > 0 also keeps one per day.
  * Status is kept in the settings table so the admin page can show it.
  */
 class Backup
@@ -90,7 +90,7 @@ class Backup
         $cutoff = now()->utc()->subDays(config('backup.keep_days'))->format('Y-m-d');
         $newestPerDay = [];
         foreach ($keys as $k) {
-            if (preg_match('#/(\d{4}-\d{2}-\d{2})T#', $k, $m) && $m[1] >= $cutoff) {
+            if (config('backup.keep_days') > 0 && preg_match('#/(\d{4}-\d{2}-\d{2})T#', $k, $m) && $m[1] >= $cutoff) {
                 $newestPerDay[$m[1]] = $k; // keys sort by time, so the last one of a day wins
             }
         }

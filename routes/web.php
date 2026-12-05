@@ -106,6 +106,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/inbox/{waId}/read', [InboxController::class, 'markRead'])->where('waId', '[0-9+]+');
             });
             Route::delete('/inbox/messages/{message}', [InboxController::class, 'destroy'])->middleware('perm:inbox.delete');
+            Route::post('/inbox/{waId}/entry-window', [InboxController::class, 'entryWindow'])->middleware('perm:inbox.ad_window')->where('waId', '[0-9+]+');
             Route::put('/inbox/{waId}/tag', [InboxController::class, 'tag'])->middleware('perm:inbox.tag')->where('waId', '[0-9+]+');
             Route::post('/inbox/{waId}/messages', [InboxController::class, 'send'])->middleware('perm:inbox.send')->where('waId', '[0-9+]+');
 
@@ -131,6 +132,8 @@ Route::middleware('auth')->group(function () {
                 Route::get('/inbox/{waId}/call-permission', [CallController::class, 'permission'])->where('waId', '[0-9+]+');
                 Route::post('/inbox/{waId}/call-permission', [CallController::class, 'requestPermission'])->where('waId', '[0-9+]+');
             });
+            Route::get('/inbox-media/stats', [InboxController::class, 'mediaStats']); // admin only, checked inside
+            Route::post('/inbox-media/purge', [InboxController::class, 'purgeMedia']);
             Route::middleware('perm:settings.manage')->group(function () {
                 Route::get('/backup/status', [BackupController::class, 'status']);
                 Route::post('/backup/run', [BackupController::class, 'run']);

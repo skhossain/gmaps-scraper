@@ -25,7 +25,7 @@ class UserManagementTest extends TestCase
         $this->actingAs($agent)->post('/users', ['username' => 'x123', 'password' => 'Secret-123', 'role' => 'user'])->assertForbidden();
 
         $admin = $this->make('boss', 'admin');
-        $this->actingAs($admin)->get('/users')->assertInertia(fn (Assert $p) => $p->component('Users/Index')->has('users', 2)->has('permissions', 19));
+        $this->actingAs($admin)->get('/users')->assertInertia(fn (Assert $p) => $p->component('Users/Index')->has('users', 2)->has('permissions', 20));
         $this->actingAs($admin)->get('/logs')->assertInertia(fn (Assert $p) => $p->component('Logs/Index'));
     }
 

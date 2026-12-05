@@ -7,6 +7,7 @@ import { initCalls } from '@/lib/calls';
 import { on } from '@/lib/realtime';
 import { alertsNeeded, enablePush, disablePush } from '@/lib/push';
 import { useAuth } from '@/lib/auth';
+import { fontScale, bigger, smaller, resetFont, MIN, MAX } from '@/lib/fontSize';
 
 const props = defineProps({ title: { type: String, required: true }, wide: { type: Boolean, default: true } });
 const page = usePage();
@@ -65,6 +66,11 @@ async function logout() {
                     class="shrink-0 rounded-md px-2.5 py-1.5 font-medium"
                     :class="isCurrent(n.href) ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'">{{ n.label }}<span v-if="n.badge && unread" class="ml-1 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{{ unread > 99 ? '99+' : unread }}</span></Link>
                 <span class="mx-1 h-5 w-px shrink-0 bg-slate-200"></span>
+                <span class="flex shrink-0 items-center rounded-md border border-slate-200 text-slate-600" title="Text size (saved on this device)">
+                    <button class="px-2 py-1 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40" :disabled="fontScale <= MIN" aria-label="Smaller text" @click="smaller">A−</button>
+                    <button class="min-w-[3rem] border-x border-slate-200 px-1.5 py-1 text-xs hover:bg-slate-100" title="Reset to 100%" @click="resetFont">{{ fontScale }}%</button>
+                    <button class="px-2 py-1 text-sm font-semibold hover:bg-slate-100 disabled:opacity-40" :disabled="fontScale >= MAX" aria-label="Larger text" @click="bigger">A+</button>
+                </span>
                 <Link href="/password" class="shrink-0 rounded-md px-2.5 py-1.5 text-slate-500 hover:bg-slate-100" title="Change password">{{ user?.username }}</Link>
                 <button v-if="wantsAlerts && alertsNeeded" class="shrink-0 rounded-md px-2.5 py-1.5 font-medium text-amber-700 hover:bg-amber-50" title="Get notified about calls and messages" @click="turnOnAlerts">Enable alerts</button>
                 <button class="shrink-0 rounded-md px-2.5 py-1.5 font-medium text-slate-600 hover:bg-slate-100" @click="logout">Log out</button>

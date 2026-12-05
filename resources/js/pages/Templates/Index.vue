@@ -6,7 +6,7 @@ import { useAuth, formatTime } from '@/lib/auth';
 import { fillTemplate, TEMPLATE_FIELDS } from '@/lib/messaging';
 
 const props = defineProps({ templates: Array, settings: Object, minDelayRange: Array, sample: Object, projects: Array, categories: Object, adSources: Array });
-const { can } = useAuth();
+const { user, can } = useAuth();
 
 const list = ref([...props.templates]);
 const s = reactive({ ...props.settings });
@@ -137,12 +137,49 @@ async function backupNow() {
         backupMsg.value = e.message;
     }
 }
-onMounted(() => { if (can('settings.manage')) loadBackup(); });
+/* ---------- WhatsApp files kept in R2 (admin) ---------- */
+const media = ref(null);
+const mediaFrom = ref('');
+const mediaTo = ref('');
+const mediaMsg = ref('');
+const fmtBytes = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : (n / 1048576).toFixed(1) + ' MB');
+async function loadMedia() {
+    const q = mediaFrom.value && mediaTo.value ? `?from=${mediaFrom.value}&to=${mediaTo.value}` : '';
+    media.value = await api('GET', '/api/inbox-media/stats' + q).catch(() => null);
+}
+async function purgeMedia() {
+    const r = media.value?.range;
+    if (!r?.count) return;
+    if (!confirm(`Delete ${r.count} file(s) (${fmtBytes(r.bytes)}) received or sent from ${mediaFrom.value} to ${mediaTo.value}?\n\nThe messages stay in the chats. A file may still open if WhatsApp (Meta) still has it, otherwise it is gone for good.`)) return;
+    try {
+        const d = await api('POST', '/api/inbox-media/purge', { from: mediaFrom.value, to: mediaTo.value });
+        mediaMsg.value = `Deleted ${d.deleted} file(s), freed ${fmtBytes(d.bytes)}.`;
+    } catch (e) { mediaMsg.value = e.message; }
+    loadMedia();
+}
+/* ---------- tabs: one topic at a time instead of one long page ---------- */
+const TABS = [
+    { id: 'templates', label: 'Templates', show: () => can('templates.manage') },
+    { id: 'whatsapp', label: 'WhatsApp & ads', show: () => true },
+    { id: 'collector', label: 'Collector', show: () => can('settings.manage') },
+    { id: 'storage', label: 'Backup & files', show: () => can('settings.manage') || user.value?.role === 'admin' },
+];
+const open = reactive(new Set()); // templates shown in full (others are cut to 3 lines)
+const tabs = computed(() => TABS.filter((t) => t.show()));
+const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('settings.tab') : null;
+const tab = ref(tabs.value.some((t) => t.id === saved) ? saved : tabs.value[0].id);
+function openTab(id) { tab.value = id; localStorage.setItem('settings.tab', id); }
+onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role === 'admin') loadMedia(); });
 </script>
 
 <template>
     <AppLayout title="Templates & settings">
-        <section class="card">
+        <nav v-if="tabs.length > 1" class="-mb-1 flex gap-1 overflow-x-auto border-b border-slate-200 whitespace-nowrap [scrollbar-width:none]">
+            <button v-for="t in tabs" :key="t.id" class="-mb-px shrink-0 border-b-2 px-4 py-2 text-sm font-medium"
+                :class="tab === t.id ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'" @click="openTab(t.id)">{{ t.label }}</button>
+        </nav>
+
+        <section v-show="tab === 'whatsapp'" class="card">
             <h2 class="mb-3 text-base font-semibold">WhatsApp settings</h2>
             <label for="mode" class="mb-1 block text-sm font-medium">Open WhatsApp with</label>
             <div class="flex flex-wrap items-center gap-3">
@@ -177,7 +214,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
             </div>
         </section>
 
-        <section v-if="can('settings.manage')" class="card">
+        <section v-if="can('settings.manage')" v-show="tab === 'collector'" class="card">
             <h2 class="mb-3 text-base font-semibold">Collector settings</h2>
             <label class="mb-1 block text-sm font-medium">Minimum delay per listing (seconds, {{ minDelayRange[0] }}-{{ minDelayRange[1] }})</label>
             <div class="flex flex-wrap items-center gap-3">
@@ -188,7 +225,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
             <p class="mt-2 text-xs text-slate-500">Nobody can start a search with a shorter delay than this. A longer delay means less server CPU and fewer Google verification pages.</p>
         </section>
 
-        <section v-if="can('settings.manage') && backup" class="card">
+        <section v-if="can('settings.manage') && backup" v-show="tab === 'storage'" class="card">
             <h2 class="mb-2 text-base font-semibold">Database backup (Cloudflare R2)</h2>
             <p v-if="!backup.configured" class="text-sm text-slate-600">
                 Not configured. Set <code>R2_ENDPOINT</code>, <code>R2_ACCESS_KEY_ID</code>, <code>R2_SECRET_ACCESS_KEY</code> and <code>R2_BUCKET</code> in <code>.env</code>.
@@ -208,8 +245,27 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
             </div>
         </section>
 
-        <div v-if="can('templates.manage')" class="grid gap-6 lg:grid-cols-5">
-            <section class="card lg:col-span-3">
+        <section v-if="user?.role === 'admin' && media" v-show="tab === 'storage'" class="card">
+            <h2 class="mb-2 text-base font-semibold">WhatsApp photos &amp; files (Cloudflare R2)</h2>
+            <p v-if="!media.configured" class="text-sm text-slate-600">R2 is not configured, so files are only fetched from WhatsApp when opened (WhatsApp keeps them for a limited time).</p>
+            <template v-else>
+                <p class="text-sm text-slate-600">
+                    Every photo, voice note, video and document in the chats is copied here, with no time limit:
+                    <b>{{ media.count.toLocaleString() }}</b> file(s), <b>{{ fmtBytes(media.bytes) }}</b>.
+                    <template v-if="media.pending"> {{ media.pending.toLocaleString() }} still waiting to be copied.</template>
+                </p>
+                <div class="mt-3 flex flex-wrap items-end gap-3">
+                    <label class="text-sm">From <input v-model="mediaFrom" type="date" class="input" @change="loadMedia" /></label>
+                    <label class="text-sm">To <input v-model="mediaTo" type="date" class="input" @change="loadMedia" /></label>
+                    <button class="btn bg-red-600 text-white hover:bg-red-700 disabled:opacity-50" :disabled="!media.range?.count" @click="purgeMedia">Delete files in this range</button>
+                </div>
+                <p v-if="media.range" class="mt-2 text-sm text-slate-600">In this range: {{ media.range.count.toLocaleString() }} file(s), {{ fmtBytes(media.range.bytes) }}.</p>
+                <p class="mt-1 text-sm text-slate-600">{{ mediaMsg }}</p>
+            </template>
+        </section>
+
+        <div v-if="can('templates.manage')" v-show="tab === 'templates'" class="grid items-start gap-6 lg:grid-cols-5">
+            <section class="card lg:sticky lg:top-3 lg:col-span-3 lg:max-h-[calc(100dvh-1.5rem)] lg:overflow-y-auto">
                 <div class="mb-4 flex items-center justify-between">
                     <h2 class="text-base font-semibold">{{ editingId ? 'Edit template' : 'New template' }}</h2>
                     <button v-if="editingId" class="text-sm font-medium text-brand-600 hover:underline" @click="resetForm">+ New template</button>
@@ -246,9 +302,9 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                     </div>
                 </div>
             </section>
-            <section class="card lg:col-span-2">
-                <div class="mb-4 flex items-center justify-between gap-2">
-                    <h2 class="text-base font-semibold">Saved templates</h2>
+            <section class="card lg:sticky lg:top-3 lg:col-span-2 lg:max-h-[calc(100dvh-1.5rem)] lg:overflow-y-auto">
+                <div class="sticky -top-5 z-10 -mx-1 mb-3 flex items-center justify-between gap-2 bg-white px-1 pb-2">
+                    <h2 class="text-base font-semibold">Saved templates <span class="text-sm font-normal text-slate-400">({{ shown.length }})</span></h2>
                     <select v-model="filterCat" class="input w-auto text-sm"><option value="">All types</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option><option value="-">No type</option></select>
                 </div>
                 <ul class="space-y-3">
@@ -265,14 +321,14 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); });
                             <span v-if="t.category" class="rounded-full bg-brand-50 px-2 py-0.5 font-semibold text-brand-700">{{ categories[t.category] || t.category }}</span>
                             <span v-if="t.project_id && projectName(t.project_id)" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ projectName(t.project_id) }}</span>
                         </p>
-                        <p class="text-sm whitespace-pre-wrap text-slate-600">{{ t.body }}</p>
+                        <p class="cursor-pointer text-sm whitespace-pre-wrap text-slate-600" :class="{ 'line-clamp-3': !open.has(t.id) }" title="Click to show all / less" @click="open.has(t.id) ? open.delete(t.id) : open.add(t.id)">{{ t.body }}</p>
                     </li>
                 </ul>
                 <p v-if="!shown.length" class="text-sm text-slate-500">No templates here yet. Without one, messages start with "Hello {name}".</p>
             </section>
         </div>
 
-        <section v-if="can('settings.manage')" class="card">
+        <section v-if="can('settings.manage')" v-show="tab === 'whatsapp'" class="card">
             <h2 class="text-base font-semibold">Projects &amp; Click-to-WhatsApp ads</h2>
             <p class="mt-1 text-sm text-slate-500">
                 Add each business you run ads for. When a customer taps a Click-to-WhatsApp ad, Meta sends the ad's id with their first message;

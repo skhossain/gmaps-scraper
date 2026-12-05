@@ -16,6 +16,7 @@ return [
         // costs nothing; anything else (templates, bulk) is charged by Meta, so it is a separate permission.
         'inbox.view' => ['group' => 'WhatsApp messages', 'label' => 'View WhatsApp chats and call history'],
         'inbox.send' => ['group' => 'WhatsApp messages', 'label' => 'Reply in the free 24-hour window (text messages)'],
+        'inbox.ad_window' => ['group' => 'WhatsApp messages', 'label' => 'Mark a chat as an ad customer (opens the free 7-day ad window by hand)'],
         'inbox.tag' => ['group' => 'WhatsApp messages', 'label' => 'Set or change a chat\'s project, business type and source'],
         'inbox.delete' => ['group' => 'WhatsApp messages', 'label' => 'Delete messages from the CRM inbox (the customer still keeps them on WhatsApp)'],
         'whatsapp.paid' => ['group' => 'WhatsApp messages', 'label' => 'Send paid messages: templates, outside the 24-hour window', 'paid' => true],

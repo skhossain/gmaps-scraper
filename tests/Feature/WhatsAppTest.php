@@ -32,6 +32,7 @@ class WhatsAppTest extends TestCase
         parent::setUp();
         config(['whatsapp.token' => 'TOKEN', 'whatsapp.phone_number_id' => 'PNID', 'whatsapp.business_account_id' => 'WABA',
             'whatsapp.verify_token' => 'verify-me', 'whatsapp.app_secret' => self::SECRET]);
+        config(['backup.configured' => false]); // chat files are not copied to the real R2 bucket in tests
         Sleep::fake();
     }
 

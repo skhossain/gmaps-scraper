@@ -18,6 +18,7 @@ const canTemplate = computed(() => canPaid.value || !!conv.value?.entry_window_o
 /* ---------- conversation list ---------- */
 const convs = ref([]);
 const search = ref('');
+const showInfo = ref(false); // phone: the free-window note and the tag dropdowns are folded away to leave room for the chat
 const projectFilter = ref(''); // '' = all, 'none' = chats without a project, or a project id
 const projects = ref([]);
 const categories = ref({});
@@ -185,6 +186,38 @@ async function sendText() {
 }
 
 /* ---------- project / business type of this chat ---------- */
+/* Tap the name to copy it. Tap the number: copied on a computer; on a phone a small menu offers copy / phone call / WhatsApp. */
+const copied = ref('');
+const numberMenu = ref(false);
+async function copyText(text, label) {
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch {
+        const t = document.createElement('textarea');
+        t.value = text; t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    copied.value = label;
+    setTimeout(() => { if (copied.value === label) copied.value = ''; }, 1500);
+}
+const numberBox = ref(null);
+function closeMenu(e) { if (numberMenu.value && !numberBox.value?.contains(e.target)) numberMenu.value = false; }
+onMounted(() => document.addEventListener('pointerdown', closeMenu));
+onBeforeUnmount(() => document.removeEventListener('pointerdown', closeMenu));
+watch(() => conv.value?.wa_id, () => { numberMenu.value = false; }); // switching chats closes it
+function tapNumber() {
+    if (window.matchMedia('(pointer: coarse)').matches) numberMenu.value = !numberMenu.value;
+    else copyText('+' + conv.value.wa_id, 'Number copied');
+}
+async function setEntryWindow(enabled) {
+    if (enabled && !confirm('Open the free ad window for this customer? It runs 7 days from their FIRST message. Only do this if you are sure they came from a Click-to-WhatsApp ad.')) return;
+    try {
+        conv.value = (await api('POST', `/api/inbox/${current.value}/entry-window`, { enabled })).conversation;
+        loadList();
+    } catch (e) {
+        alert(e.message);
+    }
+}
 async function saveTag(patch) {
     try {
         const d = await api('PUT', `/api/inbox/${current.value}/tag`, { project_id: conv.value.project_id || null, category: conv.value.category || null, source: conv.value.source || null, ...patch });
@@ -458,22 +491,32 @@ async function setCalling(enabled) {
                 <template v-else>
                     <div class="flex items-center gap-3 border-b border-slate-100 px-3 py-2.5">
                         <button class="rounded-lg px-2 py-1 text-lg lg:hidden" aria-label="Back" @click="back">&larr;</button>
-                        <div class="min-w-0 flex-1">
-                            <p class="truncate font-semibold">{{ titleOf(conv) }}</p>
-                            <p class="truncate text-xs text-slate-500">
-                                +{{ conv.wa_id }}<template v-if="conv.name && conv.business_name"> · {{ conv.name }}</template>
+                        <div ref="numberBox" class="relative min-w-0 flex-1">
+                            <p class="cursor-pointer font-semibold break-words [overflow-wrap:anywhere] hover:text-brand-700" title="Tap to copy the name" @click="copyText(titleOf(conv), 'Name copied')">{{ titleOf(conv) }}</p>
+                            <p class="text-xs break-words text-slate-500">
+                                <button class="hover:text-brand-700 hover:underline" title="Tap for number options" @click="tapNumber">+{{ conv.wa_id }}</button><template v-if="conv.name && conv.business_name"> · {{ conv.name }}</template>
                                 <Link v-if="conv.business_id && can('crm.view')" :href="`/crm?business=${conv.business_id}`" class="ml-1 text-brand-600 hover:underline">Open in CRM</Link>
+                                <span v-if="copied" class="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 font-medium text-emerald-800">{{ copied }} ✓</span>
                             </p>
+                            <div v-if="numberMenu" class="absolute left-0 z-20 mt-1 w-52 rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg" @click="numberMenu = false">
+                                <button class="block w-full px-3 py-2 text-left hover:bg-slate-50" @click="copyText('+' + conv.wa_id, 'Number copied')">📋 Copy number</button>
+                                <a :href="`tel:+${conv.wa_id}`" class="block px-3 py-2 hover:bg-slate-50">📞 Phone call / SIP app</a>
+                                <a :href="`https://wa.me/${conv.wa_id}`" target="_blank" rel="noopener" class="block px-3 py-2 hover:bg-slate-50">💬 Open in WhatsApp</a>
+                            </div>
                         </div>
-                        <button v-if="can('calls.make') && conv.window_open && conv.call_permission !== 'permanent'" class="btn-outline px-3 text-xs sm:text-sm" @click="askPermission">Ask call permission</button>
+                        <button v-if="can('calls.make') && conv.window_open && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
-                    <p class="border-b px-3 py-1.5 text-xs" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'">
+                    <button class="flex w-full items-center justify-between gap-2 border-b px-3 py-1.5 text-left text-xs lg:hidden" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'" @click="showInfo = !showInfo">
+                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Free templates until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.project_name || conv.category"> · {{ [conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
+                        <span class="shrink-0 font-semibold">{{ showInfo ? 'Hide ▴' : 'Details ▾' }}</span>
+                    </button>
+                    <p class="border-b px-3 py-1.5 text-xs" :class="[{ 'max-lg:hidden': !showInfo }, conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900']">
                         <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.<template v-if="conv.entry_window_open"> Templates are also free until {{ formatTime(conv.entry_window_until) }} (ad customer).</template></template>
                         <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: Meta's free entry window is open until {{ formatTime(conv.entry_window_until) }}, so approved templates are free until then.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
-                    <div v-if="can('inbox.tag') || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs">
+                    <div v-if="can('inbox.tag') || can('inbox.ad_window') || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs" :class="{ 'max-lg:hidden': !showInfo }">
                         <template v-if="can('inbox.tag')">
                             <select v-if="projects.length" class="input w-auto py-1 text-xs" :value="conv.project_id || ''" title="Project" @change="saveTag({ project_id: $event.target.value || null })">
                                 <option value="">No project</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -484,12 +527,14 @@ async function setCalling(enabled) {
                             <select class="input w-auto py-1 text-xs" :value="conv.source || ''" title="Where the customer came from" @change="saveTag({ source: $event.target.value || null })">
                                 <option value="">Source unknown</option><option v-for="(label, key) in sources" :key="key" :value="key">{{ label }}</option>
                             </select>
-                        </template>
+</template>
                         <template v-else>
                             <span v-if="conv.project_name" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ conv.project_name }}</span>
                             <span v-if="conv.category" class="rounded-full bg-brand-50 px-2 py-0.5 font-semibold text-brand-700">{{ categories[conv.category] || conv.category }}</span>
                         </template>
-                        <span class="min-w-0 truncate text-slate-500" :title="conv.ad_headline || ''">
+                        <button v-if="can('inbox.ad_window') && !conv.entry_window_open" class="btn-outline px-2 py-1 text-xs" title="Customer came from an ad but the app did not detect it: open the free 7-day window, counted from their first message" @click="setEntryWindow(true)">Mark as ad customer</button>
+                        <button v-else-if="can('inbox.ad_window')" class="btn-outline px-2 py-1 text-xs" title="Remove the free ad window from this chat" @click="setEntryWindow(false)">Remove ad window</button>
+                                                <span class="min-w-0 truncate text-slate-500" :title="conv.ad_headline || ''">
                             {{ conv.tag_manual ? 'Set by hand' : conv.source === 'ad' ? 'Set automatically from the ad' : '' }}<template v-if="conv.ad_headline"> · {{ conv.ad_headline }}</template>
                         </span>
                     </div>

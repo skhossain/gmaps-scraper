@@ -148,6 +148,8 @@ class Inbox
             'created_at' => isset($msg['timestamp']) ? Carbon::createFromTimestamp((int) $msg['timestamp']) : now(),
         ]);
 
+        ChatMedia::queue($message);
+
         return ['conversation' => $conv->fresh(), 'message' => $message];
     }
 
@@ -244,9 +246,12 @@ class Inbox
         $wamid = $this->client->sendMedia($waId, $type, $mediaId, $caption, $name);
         $body = $caption ?: ($type === 'document' ? $name : null);
 
-        return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => $type, 'body' => $body, 'media_id' => $mediaId, 'media_mime' => $mime,
+        $message = $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => $type, 'body' => $body, 'media_id' => $mediaId, 'media_mime' => $mime,
             'wa_message_id' => $wamid, 'status' => 'sent', 'user_id' => $user->id,
             'crm_message_id' => $this->logToCrm($conv, '['.$type.'] '.($body ?? ''), $user, $wamid)]);
+        ChatMedia::queue($message);
+
+        return $message;
     }
 
     /** Removes a message from this CRM inbox only: WhatsApp has no way to take it back from the customer's phone. */

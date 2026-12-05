@@ -120,7 +120,7 @@ activity log. Tell customers that calls may be recorded (local law).
 ## Database backups (R2)
 
 `crm:backup` (scheduler, every `BACKUP_EVERY_MINUTES`, skipped when nothing changed, at least daily) uploads a
-`pg_dump` to `<R2_PREFIX>backups/`; old ones are pruned (newest `BACKUP_KEEP_RECENT` + one per day for
+`pg_dump` to `<R2_PREFIX>backups/`; only the newest `BACKUP_KEEP_RECENT` (2) are kept, older ones are deleted automatically (optional extra: one per day for
 `BACKUP_KEEP_DAYS`). Status and "Back up now": Templates & settings page. Restore: `php artisan crm:backup-restore`
 (see `deploy/SWITCHOVER.md`). For backups more often than hourly with no data loss window, use PostgreSQL WAL
 archiving (e.g. WAL-G or pgBackRest to R2) in addition.

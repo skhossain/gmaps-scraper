@@ -9,10 +9,14 @@ use App\Services\WhatsApp\WhatsAppClient;
 use App\Support\Audit;
 use App\Support\Realtime;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use App\Services\WhatsApp\ChatMedia;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /** WhatsApp inbox: conversations, messages, sending, received media. */
 class InboxController extends Controller
@@ -94,6 +98,31 @@ class InboxController extends Controller
         return response()->json(['ok' => true, 'conversation' => $conversation]);
     }
 
+    /**
+     * For a customer an agent knows came from an ad (Meta sent no ad data, so the app could not tell): opens the free
+     * entry window by hand, counted 7 days from the customer's FIRST message. `enabled: false` takes it away again.
+     */
+    public function entryWindow(Request $request, string $waId): JsonResponse
+    {
+        $enabled = $request->boolean('enabled', true);
+        $conv = $this->inbox->conversation(Inbox::waId($waId));
+        if ($enabled) {
+            $first = WaChatMessage::where('wa_id', $conv->wa_id)->where('direction', 'in')->orderBy('created_at')->value('created_at');
+            abort_unless($first, 422, 'This customer has not written yet.');
+            $first = Carbon::parse($first);
+            $until = $first->copy()->addDays(7);
+            abort_if($until->isPast(), 422, 'The 7 days from their first message ('.$first->format('M j, Y H:i').') are already over.');
+            $conv->update(['ad_entry_at' => $first, 'entry_window_until' => $until] + ($conv->source ? [] : ['source' => 'ad']));
+        } else {
+            $conv->update(['entry_window_until' => null]);
+        }
+        Audit::log('wa.entry_window', ['wa', $conv->wa_id], ['enabled' => $enabled, 'until' => $conv->entry_window_until?->toIso8601String()]);
+        $conversation = Inbox::present($conv->fresh());
+        Realtime::send('inbox', 'wa.message', ['waId' => $conv->wa_id, 'conversation' => $conversation]);
+
+        return response()->json(['ok' => true, 'conversation' => $conversation]);
+    }
+
     public function markRead(string $waId): JsonResponse
     {
         WaConversation::where('wa_id', Inbox::waId($waId))->update(['unread' => 0]);
@@ -150,8 +179,31 @@ class InboxController extends Controller
     public function media(WaChatMessage $message)
     {
         abort_unless($message->media_id, 404);
-        ['body' => $body, 'mime' => $mime] = $this->wa->downloadMedia($message->media_id);
+        $mime = $message->media_mime ?: 'application/octet-stream';
+        $r2 = ChatMedia::configured() && $message->media_status === 'stored' ? Storage::disk('r2') : null;
+        if ($r2 && $message->media_path && $r2->exists($message->media_path)) {
+            $body = $r2->get($message->media_path); // our own copy: works long after Meta dropped the file
+        } else {
+            ['body' => $body, 'mime' => $mime] = $this->wa->downloadMedia($message->media_id);
+            if (ChatMedia::configured() && ! $message->media_status) { // first view of a file we had not copied yet
+                try {
+                    app(ChatMedia::class)->put($message, $body, $mime);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            }
+        }
         $inline = (bool) preg_match('#^(image|audio|video)/#', $mime);
+
+        // Phones need a real file name with an extension to save a download; the URL alone ("/media/5") gives none.
+        $ext = [
+            'application/pdf' => 'pdf', 'application/msword' => 'doc', 'text/plain' => 'txt', 'text/csv' => 'csv', 'application/zip' => 'zip',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
+            'application/vnd.ms-excel' => 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
+            'application/vnd.ms-powerpoint' => 'ppt', 'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
+        ][strtolower(trim(explode(';', $mime)[0]))] ?? null;
+        $name = trim((string) preg_replace('#[\\\\/\r\n"]+#', '_', (string) $message->body));
+        $name = ($message->type === 'document' && preg_match('/^[^.].{0,150}\.[A-Za-z0-9]{1,6}$/u', $name)) ? $name : "{$message->type}-{$message->id}".($ext ? ".{$ext}" : '');
 
         return response($body, 200, [
             'Content-Type' => $mime,
@@ -159,8 +211,56 @@ class InboxController extends Controller
             'X-Content-Type-Options' => 'nosniff',
             // A file a customer sent must never run as a page in our site.
             'Content-Security-Policy' => "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
-            'Content-Disposition' => $inline ? 'inline' : 'attachment',
+            'Content-Disposition' => HeaderUtils::makeDisposition($inline ? 'inline' : 'attachment', $name, preg_replace('/[^\x20-\x7e]/', '_', $name)),
         ]);
+    }
+
+    /** Admin: how much chat media is kept in R2, and how much falls in a date range (?from=&to=, both inclusive). */
+    public function mediaStats(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $all = $this->storedMedia()->selectRaw('count(*) as n, coalesce(sum(media_size),0) as bytes')->first();
+        $out = ['configured' => ChatMedia::configured(), 'count' => (int) $all->n, 'bytes' => (int) $all->bytes,
+            'pending' => WaChatMessage::withTrashed()->whereNotNull('media_id')->whereNull('media_status')->count()];
+        if ($request->filled('from') && $request->filled('to')) {
+            $r = $this->storedMedia($request)->selectRaw('count(*) as n, coalesce(sum(media_size),0) as bytes')->first();
+            $out['range'] = ['count' => (int) $r->n, 'bytes' => (int) $r->bytes];
+        }
+
+        return response()->json($out);
+    }
+
+    /** Admin: deletes our R2 copies of chat files received/sent in a date range. The chat messages stay. */
+    public function purgeMedia(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->isAdmin(), 403);
+        $request->validate(['from' => 'required|date', 'to' => 'required|date|after_or_equal:from']);
+        $r2 = Storage::disk('r2');
+        $n = 0;
+        $bytes = 0;
+        $this->storedMedia($request)->select(['id', 'media_path', 'media_size'])->chunkById(200, function ($rows) use ($r2, &$n, &$bytes) {
+            foreach ($rows as $m) {
+                if ($m->media_path) {
+                    $r2->delete($m->media_path);
+                }
+                $n++;
+                $bytes += (int) $m->media_size;
+            }
+            WaChatMessage::withTrashed()->whereIn('id', $rows->pluck('id'))->update(['media_path' => null, 'media_size' => null, 'media_status' => 'purged']);
+        });
+        Audit::log('wa.media_purge', details: ['from' => $request->from, 'to' => $request->to, 'files' => $n, 'bytes' => $bytes]);
+
+        return response()->json(['ok' => true, 'deleted' => $n, 'bytes' => $bytes]);
+    }
+
+    private function storedMedia(?Request $range = null)
+    {
+        $q = WaChatMessage::withTrashed()->where('media_status', 'stored');
+        if ($range && $range->filled('from') && $range->filled('to')) {
+            $q->where('created_at', '>=', Carbon::parse($range->from)->startOfDay())->where('created_at', '<=', Carbon::parse($range->to)->endOfDay());
+        }
+
+        return $q;
     }
 
     private function unreadTotal(): int

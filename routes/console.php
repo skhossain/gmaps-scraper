@@ -13,5 +13,8 @@ Schedule::command('crm:backup')
 // Call recordings: finish abandoned ones, upload pending ones to R2, apply retention.
 Schedule::command('crm:recordings')->everyFiveMinutes()->withoutOverlapping();
 
+// WhatsApp chat files: copy any not yet in R2 (old ones, or ones that failed earlier).
+Schedule::command('crm:chat-media')->hourly()->withoutOverlapping();
+
 // Housekeeping
 Schedule::command('queue:prune-failed --hours=720')->daily();

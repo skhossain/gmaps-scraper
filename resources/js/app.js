@@ -3,6 +3,9 @@ import { createApp, h } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { configureEcho } from '@laravel/echo-vue';
 import { api } from '@/lib/http';
+import { initFontSize } from '@/lib/fontSize';
+
+initFontSize();
 
 // Realtime (Laravel Reverb). Private channels are authorized with the same session + CSRF cookie as the rest.
 // Opened through a proxy or tunnel under another name (e.g. the Android app testing via cloudflared)? Then reach

@@ -6,8 +6,8 @@ return [
     'prefix' => env('R2_PREFIX', 'crm/'),                       // folder inside the bucket
     'every_minutes' => (int) env('BACKUP_EVERY_MINUTES', 60),   // a backup is made this often, if anything changed
     'force_every_hours' => 24,                                  // ...and at least this often anyway
-    'keep_recent' => (int) env('BACKUP_KEEP_RECENT', 48),       // newest backups to keep
-    'keep_days' => (int) env('BACKUP_KEEP_DAYS', 30),           // plus the newest one of each day for this many days
+    'keep_recent' => max(1, (int) env('BACKUP_KEEP_RECENT', 2)), // newest backups to keep; every older one is deleted
+    'keep_days' => (int) env('BACKUP_KEEP_DAYS', 0),            // optionally also the newest one of each day for this many days (0 = off)
     // Call recordings in R2 older than this many days are deleted (0 = keep forever).
     'recordings_keep_days' => (int) env('RECORDINGS_KEEP_DAYS', 0),
     'pg_dump' => env('PG_DUMP_PATH', 'pg_dump'),
