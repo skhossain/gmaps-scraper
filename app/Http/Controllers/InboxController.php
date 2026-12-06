@@ -45,11 +45,12 @@ class InboxController extends Controller
         if ($p = $request->query('project')) { // a project id, or 'none' for chats without one
             $p === 'none' ? $q->whereNull('project_id') : $q->where('project_id', (int) $p);
         }
+        $total = (clone $q)->limit(null)->toBase()->getCountForPagination();
         if ($before = $request->query('before')) {
             $q->where('last_message_at', '<', $before);
         }
 
-        return response()->json(['conversations' => $q->get()->map(fn ($c) => Inbox::present($c)), 'unread' => $this->unreadTotal()]);
+        return response()->json(['conversations' => $q->get()->map(fn ($c) => Inbox::present($c)), 'total' => $total, 'unread' => $this->unreadTotal()]);
     }
 
     public function unread(): JsonResponse

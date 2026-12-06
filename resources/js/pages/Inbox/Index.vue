@@ -24,11 +24,12 @@ const projects = ref([]);
 const categories = ref({});
 const sources = ref({});
 watch(projectFilter, () => loadList());
+const listTotal = ref(0); // all chats matching the search / project filter (the list itself loads 50 at a time)
 let listReq = 0;
 async function loadList() {
     const mine = ++listReq;
     const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '')).catch(() => null);
-    if (d && mine === listReq) convs.value = d.conversations;
+    if (d && mine === listReq) { convs.value = d.conversations; listTotal.value = d.total ?? d.conversations.length; }
 }
 let searchTimer;
 const onSearch = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 250); };
@@ -488,7 +489,7 @@ async function setCalling(enabled) {
             <!-- conversations -->
             <section class="flex h-[calc(100dvh-9.5rem)] min-w-0 flex-col rounded-xl border border-slate-200 bg-white" :class="{ 'max-lg:hidden': viewing }">
                 <div class="flex items-center gap-1 border-b border-slate-100 p-2">
-                    <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }}</button>
+                    <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }} <span class="ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums" :class="tab === t ? 'bg-brand-100' : 'bg-slate-100'">{{ t === 'chats' ? listTotal : calls.length }}</span></button>
                     <button v-if="canPaid" class="btn-primary shrink-0" title="A new chat starts with a template (a paid message)" @click="newChat">+ New</button>
                 </div>
                 <div v-if="tab === 'calls'" class="min-h-0 flex-1 overflow-y-auto">
