@@ -637,18 +637,18 @@ async function setCalling(enabled) {
                                 <span v-else class="min-w-0 flex-1 truncate">{{ file.name }} <span class="text-xs text-slate-500">({{ fmtSize(file.size) }})</span></span>
                                 <button class="text-slate-500 hover:text-red-600" title="Remove the file" @click="file = null">&times;</button>
                             </div>
-                            <div class="mb-1 flex items-center gap-1 text-sm">
+                            <div class="mb-1 flex flex-wrap items-center gap-1 text-sm">
                                 <button class="rounded px-2 py-1 font-bold hover:bg-slate-100" title="Bold: *text*" @click="wrap('*')">B</button>
                                 <button class="rounded px-2 py-1 italic hover:bg-slate-100" title="Italic: _text_" @click="wrap('_')">I</button>
                                 <button class="rounded px-2 py-1 line-through hover:bg-slate-100" title="Strikethrough: ~text~" @click="wrap('~')">S</button>
                                 <button class="rounded px-2 py-1 font-mono hover:bg-slate-100" title="Monospace: ```text```" @click="wrap('```')">&lt;/&gt;</button>
                                 <span class="mx-1 h-4 w-px bg-slate-200"></span>
-                                <button class="rounded px-2 py-1 font-medium text-emerald-700 hover:bg-emerald-50" title="Ready-made messages with the customer's name filled in" @click="quickOpen ? closeQuick() : (quickOpen = true)">⚡ Quick</button>
-                                <button class="rounded px-2 py-1 hover:bg-slate-100" title="Send a photo, video, audio or document (PDF, Word, Excel...)" @click="fileInput.click()">📎 Attach</button>
+                                <button class="rounded px-2 py-1 font-medium text-emerald-700 hover:bg-emerald-50" title="Ready-made messages with the customer's name filled in" @click="quickOpen ? closeQuick() : (quickOpen = true)">⚡<span class="hidden sm:inline"> Quick</span></button>
+                                <button class="rounded px-2 py-1 hover:bg-slate-100" title="Send a photo, video, audio or document (PDF, Word, Excel...)" @click="fileInput.click()">📎<span class="hidden sm:inline"> Attach</span></button>
                                 <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,video/mp4,video/3gpp,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" @change="onPick" />
                                 <template v-if="!rec.on">
-                                    <button class="rounded px-2 py-1 hover:bg-slate-100" title="Record a voice message" @click="startRecording">🎤 Voice</button>
-                                    <button v-if="SR" class="rounded px-2 py-1 hover:bg-slate-100" :class="{ 'animate-pulse bg-red-50 text-red-600': dictating }" :title="dictating ? 'Stop voice typing' : 'Voice typing: speak and the words are typed'" @click="toggleDictation">{{ dictating ? '⏹ Typing…' : '🗣 Type' }}</button>
+                                    <button class="rounded px-2 py-1 hover:bg-slate-100" title="Record a voice message" @click="startRecording">🎤<span class="hidden sm:inline"> Voice</span></button>
+                                    <button v-if="SR" class="rounded px-2 py-1 hover:bg-slate-100" :class="{ 'animate-pulse bg-red-50 text-red-600': dictating }" :title="dictating ? 'Stop voice typing' : 'Voice typing: speak and the words are typed'" @click="toggleDictation">{{ dictating ? '⏹' : '🗣' }}<span class="hidden sm:inline"> {{ dictating ? 'Typing…' : 'Type' }}</span></button>
                                     <button v-if="SR" class="rounded px-1.5 py-1 text-xs text-slate-500 hover:bg-slate-100" title="Voice typing language (tap to switch)" @click="switchDictLang">{{ dictLang === 'bn-BD' ? 'বাং' : 'EN' }}</button>
                                 </template>
                                 <template v-else>

@@ -269,7 +269,7 @@ class Inbox
     private function toOggOpus(string $in): string
     {
         $out = tempnam(sys_get_temp_dir(), 'voice').'.ogg';
-        $r = \Illuminate\Support\Facades\Process::timeout(60)->run(['ffmpeg', '-y', '-i', $in, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1', $out]);
+        $r = \Illuminate\Support\Facades\Process::timeout(60)->run(['ffmpeg', '-y', '-i', $in, '-vn', '-map_metadata', '-1', '-c:a', 'libopus', '-application', 'voip', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-f', 'ogg', $out]);
         if ($r->failed() || ! is_file($out) || filesize($out) < 100) {
             @unlink($out);
             throw new WhatsAppException('Could not convert the voice recording (is ffmpeg installed on the server?).');
