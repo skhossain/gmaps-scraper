@@ -6,7 +6,7 @@ import ImageViewer from '@/components/ImageViewer.vue';
 import ForwardDialog from '@/components/ForwardDialog.vue';
 import NotesDialog from '@/components/NotesDialog.vue';
 import { api } from '@/lib/http';
-import { useAuth, formatTime } from '@/lib/auth';
+import { useAuth, formatTime, formatMessageTime } from '@/lib/auth';
 import { waNumber, fillTemplate } from '@/lib/messaging';
 import { on } from '@/lib/realtime';
 import { startCall, callState } from '@/lib/calls';
@@ -66,7 +66,7 @@ async function openConversation(waId) {
         messages.value = d.messages;
         hasOlder.value = d.messages.length >= 50;
         forceTemplate.value = false;
-        if (!conv.value.window_open && canTemplate.value) loadTemplates();
+        if (!conv.value.can_send && canTemplate.value) loadTemplates();
         sendError.value = '';
         await nextTick();
         scrollDown();
@@ -139,7 +139,7 @@ function onNotesChanged(c) {
 }
 const FORWARDABLE = ['text', 'template', 'button', 'interactive'];
 const canForward = (m) => can('inbox.send') && (isMedia(m) || (FORWARDABLE.includes(m.type) && !!m.body));
-const canReply = (m) => can('inbox.send') && !!conv.value?.window_open && !!m.wa_message_id && m.status !== 'failed';
+const canReply = (m) => can('inbox.send') && !!conv.value?.can_send && !!m.wa_message_id && m.status !== 'failed';
 const snippet = (m) => m.body || { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', document: '📄 Document', sticker: 'Sticker' }[m.type] || `[${m.type}]`;
 const authorOf = (m) => (m.direction === 'out' ? 'You' : titleOf(conv.value));
 function startReply(m) {
@@ -168,7 +168,7 @@ const text = ref('');
 const sending = ref(false);
 const sendError = ref('');
 const forceTemplate = ref(false);
-const useTemplate = computed(() => !conv.value?.window_open || forceTemplate.value);
+const useTemplate = computed(() => !conv.value?.can_send || forceTemplate.value);
 watch(useTemplate, (v) => v && conv.value && canTemplate.value && loadTemplates());
 
 function appendMessage(m) {
@@ -650,16 +650,16 @@ async function setCalling(enabled) {
                             </div>
                         </div>
                         <button class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Notes about this customer (only your team sees them)" aria-label="Notes" @click="showNotes = true">📝<span class="max-sm:hidden"> Notes</span><span v-if="conv.notes_count" class="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">{{ conv.notes_count }}</span></button>
-                        <button v-if="can('calls.make') && conv.window_open && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
+                        <button v-if="can('calls.make') && conv.can_send && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
                     <button class="flex w-full items-center justify-between gap-2 border-b px-3 py-1.5 text-left text-xs lg:hidden" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'" @click="showInfo = !showInfo">
-                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Free templates until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
+                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Ad customer window until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
                         <span class="shrink-0 font-semibold">{{ showInfo ? 'Hide ▴' : 'Details ▾' }}</span>
                     </button>
                     <p class="border-b px-3 py-1.5 text-xs" :class="[{ 'max-lg:hidden': !showInfo }, conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900']">
                         <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.<template v-if="conv.entry_window_open"> Templates are also free until {{ formatTime(conv.entry_window_until) }} (ad customer).</template></template>
-                        <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: Meta's free entry window is open until {{ formatTime(conv.entry_window_until) }}, so approved templates are free until then.</template>
+                        <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: the ad customer window is open until {{ formatTime(conv.entry_window_until) }}. You can send any message. Meta may reject a normal message after 24 hours (it shows as failed); an approved template still goes.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
                     <div v-if="can('inbox.tag') || can('inbox.ad_window') || conv.lead_status || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs" :class="{ 'max-lg:hidden': !showInfo }">
@@ -692,7 +692,7 @@ async function setCalling(enabled) {
                         <div v-if="hasOlder" class="mb-2 text-center"><button class="rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-600 shadow" @click="loadOlder">Load older messages</button></div>
                         <ul class="space-y-1.5">
                             <li v-for="m in messages" :key="m.id" :data-message="m.id" class="rounded-lg" :class="m.direction === 'system' ? 'text-center' : m.direction === 'out' ? 'flex justify-end' : 'flex justify-start'">
-                                <span v-if="m.direction === 'system'" class="inline-block rounded-full bg-white/80 px-3 py-1 text-xs text-slate-600 shadow-sm">{{ m.body }} · {{ formatTime(m.created_at, { timeStyle: 'short' }) }}</span>
+                                <span v-if="m.direction === 'system'" class="inline-block rounded-full bg-white/80 px-3 py-1 text-xs text-slate-600 shadow-sm">{{ m.body }} · {{ formatMessageTime(m.created_at) }}</span>
                                 <div v-else class="max-w-[85%] min-w-0 rounded-xl px-3 py-1.5 text-sm shadow-sm" :class="m.direction === 'out' ? 'bg-[#d9fdd3]' : 'bg-white'">
                                     <p v-if="m.type === 'template'" class="text-[10px] font-semibold text-emerald-700 uppercase">Template</p>
                                     <p v-if="m.forwarded" class="text-[11px] text-slate-500 italic">↪ Forwarded</p>
@@ -715,7 +715,7 @@ async function setCalling(enabled) {
                                             <button v-if="canForward(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Forward to another chat" @click="forwarding = m">↪ Forward</button>
                                         </span>
                                         <span>
-                                            <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatTime(m.created_at, { timeStyle: 'short' }) }}
+                                            <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatMessageTime(m.created_at) }}
                                             <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
                                         </span>
                                         <button v-if="can('inbox.delete')" type="button" class="rounded px-1.5 py-1 text-slate-400 hover:text-red-600" title="Delete from this CRM inbox (the customer keeps it)" @click="deleteMessage(m)">🗑</button>
@@ -807,7 +807,7 @@ async function setCalling(enabled) {
                         </div>
                         <div class="mt-1 flex items-center justify-between text-xs">
                             <span class="text-red-600">{{ sendError }}</span>
-                            <button v-if="conv.window_open && canTemplate" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
+                            <button v-if="conv.can_send && canTemplate" class="font-medium text-brand-600 hover:underline" @click="forceTemplate = !forceTemplate; loadTemplates()">{{ forceTemplate ? 'Write a normal message' : 'Use a template' }}</button>
                         </div>
                     </div>
                 </template>

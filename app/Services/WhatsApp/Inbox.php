@@ -10,8 +10,10 @@ use App\Models\User;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
 use App\Support\AppSettings;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -77,7 +79,7 @@ class Inbox
         return [
             'wa_id' => $c->wa_id, 'name' => $c->name, 'business_id' => $c->business_id, 'business_name' => $c->business?->name,
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
-            'unread' => $c->unread, 'lead_status' => $c->lead_status, 'notes_count' => (int) $c->notes_count, 'window_open' => $c->windowOpen(), 'call_permission' => $c->call_permission,
+            'unread' => $c->unread, 'lead_status' => $c->lead_status, 'notes_count' => (int) $c->notes_count, 'window_open' => $c->windowOpen(), 'can_send' => $c->canSendFreeForm(), 'call_permission' => $c->call_permission,
             'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
             'entry_window_open' => $c->entryWindowOpen(), 'entry_window_until' => $c->entryWindowOpen() ? $c->entry_window_until : null,
         ];
@@ -217,7 +219,7 @@ class Inbox
     public function sendText(User $user, string $waId, string $text, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
-        if (! $conv->windowOpen()) {
+        if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed: the customer has not written in the last 24 hours. Send an approved template instead.');
         }
         $wamid = $this->client->sendText($waId, $text, $replyTo?->wa_message_id);
@@ -229,11 +231,11 @@ class Inbox
     /** Meta's limits per kind: image 5 MB, video / audio 16 MB, document 100 MB (this app caps every upload at 16 MB). */
     private const SEND_LIMITS = ['image' => 5, 'video' => 16, 'audio' => 16, 'document' => 16];
 
-    /** Sends a photo, video, voice/audio file or document (with an optional caption) inside the free 24-hour window. */
-    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption, bool $voice = false, ?WaChatMessage $replyTo = null): WaChatMessage
+    /** Sends a photo, video, voice/audio file or document (with an optional caption) while normal messages are allowed. */
+    public function sendFile(User $user, string $waId, UploadedFile $file, ?string $caption, bool $voice = false, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
-        if (! $conv->windowOpen()) {
+        if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed: files can only be sent while the customer has written in the last 24 hours.');
         }
         $path = $file->getRealPath();
@@ -275,12 +277,12 @@ class Inbox
 
     /**
      * Sends a message of one chat to another customer. The Cloud API has no "forward", so the text or the file is sent
-     * again as our own message, inside the receiving customer's free 24-hour window.
+     * again as our own message, while the receiving customer can get normal messages.
      */
     public function forward(User $user, WaChatMessage $source, string $waId): WaChatMessage
     {
         $conv = $this->conversation($waId);
-        if (! $conv->windowOpen()) {
+        if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window of that chat is closed: you can only forward to a customer who has written in the last 24 hours.');
         }
         $body = (string) $source->body;
@@ -321,7 +323,7 @@ class Inbox
     private function toOggOpus(string $in): string
     {
         $out = tempnam(sys_get_temp_dir(), 'voice').'.ogg';
-        $r = \Illuminate\Support\Facades\Process::timeout(60)->run(['ffmpeg', '-y', '-i', $in, '-vn', '-map_metadata', '-1', '-c:a', 'libopus', '-application', 'voip', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-f', 'ogg', $out]);
+        $r = Process::timeout(60)->run(['ffmpeg', '-y', '-i', $in, '-vn', '-map_metadata', '-1', '-c:a', 'libopus', '-application', 'voip', '-b:a', '32k', '-ar', '48000', '-ac', '1', '-f', 'ogg', $out]);
         if ($r->failed() || ! is_file($out) || filesize($out) < 100) {
             @unlink($out);
             throw new WhatsAppException('Could not convert the voice recording (is ffmpeg installed on the server?).');

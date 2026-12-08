@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\AppSettings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -10,8 +11,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class WaConversation extends Model
 {
     protected $primaryKey = 'wa_id';
+
     protected $keyType = 'string';
+
     public $incrementing = false;
+
     const UPDATED_AT = null;
 
     protected $guarded = [];
@@ -26,16 +30,25 @@ class WaConversation extends Model
         ];
     }
 
-    /** Free-form messages are allowed only within 24 hours of the customer's last message. */
+    /** The customer service window: 24 hours from the customer's last message. */
     public function windowOpen(): bool
     {
         return $this->last_inbound_at !== null && $this->last_inbound_at->gt(now()->subDay());
     }
 
+    /**
+     * Whether the app lets an agent send a normal (non-template) message: in the 24-hour window, or in the ad customer's
+     * 7-day window while that option is on. Meta documents the first only, so it may still reject a later message.
+     */
+    public function canSendFreeForm(): bool
+    {
+        return $this->windowOpen() || $this->entryWindowOpen();
+    }
+
     /** Templates are free to this customer until then (Meta's free entry point window), unless the admin switched it off. */
     public function entryWindowOpen(): bool
     {
-        return $this->entry_window_until !== null && $this->entry_window_until->isFuture() && \App\Support\AppSettings::freeEntryWindow();
+        return $this->entry_window_until !== null && $this->entry_window_until->isFuture() && AppSettings::freeEntryWindow();
     }
 
     public function business(): BelongsTo
@@ -58,7 +71,7 @@ class WaConversation extends Model
         return $this->hasMany(WaChatMessage::class, 'wa_id', 'wa_id');
     }
 
-    public function notes(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function notes(): HasMany
     {
         return $this->hasMany(WaNote::class, 'wa_id', 'wa_id');
     }

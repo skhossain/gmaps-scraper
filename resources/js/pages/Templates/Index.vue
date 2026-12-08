@@ -197,7 +197,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                         <span class="text-xs text-slate-500">
                             When a customer messages from a Facebook/Instagram ad and we reply within 24 hours, Meta does not charge for templates for up to 7 days after our reply
                             ("free entry point" window). While it is open, the inbox shows it and agents without the paid-messages permission can send templates to that customer.
-                            Normal text, photos and files still only go inside the usual 24 hours. Turn this off if Meta changes the rule or you do not want it.
+                            Normal text, photos and files can also be sent in these 7 days, but Meta may reject them after the usual 24 hours. Turn this off to allow normal messages in the 24-hour window only.
                         </span>
                     </span>
                 </label>

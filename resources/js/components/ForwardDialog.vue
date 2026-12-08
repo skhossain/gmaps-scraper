@@ -1,5 +1,5 @@
 <script setup>
-// Pick the chats a message is sent to. Only chats with an open 24-hour window can receive it.
+// Pick the chats a message is sent to. Only chats that can get a normal message are enabled.
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { api } from '@/lib/http';
 
@@ -63,10 +63,10 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('keydown
                     <li v-for="c in chats || []" :key="c.wa_id" class="flex items-center gap-3 border-t border-slate-100 px-4 py-2">
                         <div class="min-w-0 flex-1">
                             <p class="truncate text-sm font-medium">{{ titleOf(c) }}</p>
-                            <p class="truncate text-xs text-slate-500">+{{ c.wa_id }}<template v-if="!c.window_open"> · free window closed</template></p>
+                            <p class="truncate text-xs text-slate-500">+{{ c.wa_id }}<template v-if="!c.can_send"> · free window closed</template></p>
                         </div>
                         <span v-if="state[c.wa_id] === 'sent'" class="text-sm font-medium text-emerald-700">Sent ✓</span>
-                        <button v-else type="button" class="btn bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" :disabled="!c.window_open || state[c.wa_id] === 'sending'" @click="send(c)">{{ state[c.wa_id] === 'sending' ? 'Sending...' : 'Send' }}</button>
+                        <button v-else type="button" class="btn bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40" :disabled="!c.can_send || state[c.wa_id] === 'sending'" @click="send(c)">{{ state[c.wa_id] === 'sending' ? 'Sending...' : 'Send' }}</button>
                     </li>
                 </ul>
             </div>

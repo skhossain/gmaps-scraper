@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp;
 
 use App\Exceptions\WhatsAppException;
 use App\Jobs\ExpireCall;
+use App\Jobs\FinishRecording;
 use App\Models\User;
 use App\Models\WaCall;
 use App\Models\WaConversation;
@@ -11,7 +12,6 @@ use App\Services\Push;
 use App\Support\Audit;
 use App\Support\Realtime;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 
 /**
  * WhatsApp Cloud API voice calls. The agent's browser/app is the WebRTC endpoint; this server only relays
@@ -128,7 +128,7 @@ class Calls
         $call->refresh()->load('user:id,username');
         // The device sends "finished" itself; this is the safety net when the call ends from Meta's side.
         if ($call->recording_status === 'recording') {
-            \App\Jobs\FinishRecording::dispatch($call->id)->delay(now()->addSeconds(60));
+            FinishRecording::dispatch($call->id)->delay(now()->addSeconds(60));
         }
         $channels = ['calls', ...($call->user_id ? ["App.Models.User.{$call->user_id}"] : [])];
         Realtime::send($channels, 'call.ended', ['callId' => $call->wa_call_id, 'status' => $status]);
@@ -322,11 +322,11 @@ class Calls
         ];
     }
 
-    /** Sends the customer a "May we call you?" button (free-form: only inside the 24-hour window). */
+    /** Sends the customer a "May we call you?" button (free-form: same rule as a normal message). */
     public function requestPermission(User $user, string $waId, ?string $text = null)
     {
         $conv = $this->inbox->conversation($waId);
-        if (! $conv->windowOpen()) {
+        if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed. Use an approved template with a call-permission button instead.');
         }
         $body = mb_substr(trim($text ?: 'May we call you on WhatsApp?'), 0, 1024);

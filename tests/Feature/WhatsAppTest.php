@@ -2,20 +2,24 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\WhatsAppException;
+use App\Models\AdSource;
 use App\Models\AuditLog;
-use App\Models\Business;
 use App\Models\BulkRun;
+use App\Models\Business;
 use App\Models\ContactNote;
 use App\Models\Message;
+use App\Models\Project;
 use App\Models\Setting;
 use App\Models\Template;
 use App\Models\User;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
 use App\Services\WhatsApp\MetaTemplates;
-use App\Exceptions\WhatsAppException;
+use Database\Seeders\StarterTemplatesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Tests\TestCase;
@@ -168,14 +172,14 @@ class WhatsAppTest extends TestCase
         $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi')); // opens the 24-hour window
         $agent = $this->user(['inbox.view', 'inbox.send']);
 
-        $file = \Illuminate\Http\UploadedFile::fake()->create('price-list.pdf', 20, 'application/pdf');
+        $file = UploadedFile::fake()->create('price-list.pdf', 20, 'application/pdf');
         $res = $this->actingAs($agent)->post('/api/inbox/8801712345678/messages', ['file' => $file, 'text' => 'Our prices'], ['Accept' => 'application/json'])->assertOk();
         $res->assertJsonPath('message.type', 'document')->assertJsonPath('message.media_id', 'MEDIA1')->assertJsonPath('message.body', 'Our prices');
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/messages') && $r['type'] === 'document'
             && $r['document']['id'] === 'MEDIA1' && $r['document']['filename'] === 'price-list.pdf' && $r['document']['caption'] === 'Our prices');
 
         // A picture bigger than WhatsApp's 5 MB limit is refused before anything is uploaded.
-        $big = \Illuminate\Http\UploadedFile::fake()->create('big.jpg', 6000, 'image/jpeg');
+        $big = UploadedFile::fake()->create('big.jpg', 6000, 'image/jpeg');
         $this->actingAs($agent)->post('/api/inbox/8801712345678/messages', ['file' => $big], ['Accept' => 'application/json'])->assertStatus(400);
 
         // Delete: its own permission; the row stays (soft delete), the preview falls back to the previous message.
@@ -195,13 +199,13 @@ class WhatsAppTest extends TestCase
     public function test_click_to_whatsapp_ad_files_the_customer_under_its_project_and_category(): void
     {
         $admin = $this->user([], 'admin');
-        $shop = \App\Models\Project::create(['name' => 'School ERP']);
+        $shop = Project::create(['name' => 'School ERP']);
 
         // First customer from an ad nobody mapped yet: the ad is remembered, the chat is unassigned.
         $in = $this->incoming('8801711111111', 'wamid.a1', 'price?');
         $in['messages'][0]['referral'] = ['source_id' => 'AD-77', 'source_type' => 'ad', 'headline' => 'School software offer', 'source_url' => 'https://fb.me/x'];
         $this->webhook($in)->assertOk();
-        $ad = \App\Models\AdSource::first();
+        $ad = AdSource::first();
         $this->assertSame(['AD-77', 'School software offer'], [$ad->source_id, $ad->headline]);
         $this->assertNull(WaConversation::find('8801711111111')->project_id);
 
@@ -212,7 +216,7 @@ class WhatsAppTest extends TestCase
         $in2['messages'][0]['referral'] = ['source_id' => 'AD-77', 'source_type' => 'ad'];
         $this->webhook($in2)->assertOk();
         $this->assertSame('school', WaConversation::find('8801722222222')->category);
-        $this->assertSame(1, \App\Models\AdSource::count());
+        $this->assertSame(1, AdSource::count());
 
         // The inbox can filter by project, and an agent can re-tag by hand.
         $agent = $this->user(['inbox.view', 'inbox.send', 'inbox.tag']);
@@ -236,7 +240,9 @@ class WhatsAppTest extends TestCase
     public function test_free_entry_window_opens_when_we_reply_to_an_ad_customer_in_time(): void
     {
         $n = 0;
-        Http::fake(['graph.facebook.com/*' => function () use (&$n) { return Http::response(['messages' => [['id' => 'wamid.out'.++$n]]]); }]);
+        Http::fake(['graph.facebook.com/*' => function () use (&$n) {
+            return Http::response(['messages' => [['id' => 'wamid.out'.++$n]]]);
+        }]);
         $agent = $this->user(['inbox.view', 'inbox.send']); // no paid permission
         $tpl = ['template' => ['name' => 'hello_x', 'language' => 'bn', 'params' => [], 'preview' => 'Hello']];
 
@@ -254,11 +260,17 @@ class WhatsAppTest extends TestCase
         $this->travel(3)->days();
         $this->assertFalse(WaConversation::find('8801711111111')->windowOpen());
         $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', $tpl)->assertOk();
-        // Free-form text is still only allowed in the 24 h window.
-        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'late'])->assertStatus(400);
+        // Normal text is allowed too while the ad window is open.
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'day three'])->assertOk()
+            ->assertJsonPath('conversation.can_send', true);
+        // Option off: only the 24 h window counts.
+        $this->actingAs($this->user([], 'admin'))->putJson('/api/settings', ['freeEntryWindow' => false])->assertOk();
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'off'])->assertStatus(400);
+        $this->actingAs($this->user([], 'admin'))->putJson('/api/settings', ['freeEntryWindow' => true])->assertOk();
         // After 7 days it is over.
         $this->travel(5)->days();
         $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', $tpl)->assertForbidden();
+        $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'too late'])->assertStatus(400);
         $this->travelBack();
 
         // A customer who did not come from an ad never gets the window.
@@ -282,8 +294,8 @@ class WhatsAppTest extends TestCase
 
     public function test_templates_carry_a_category_and_the_starter_set_exists(): void
     {
-        $this->seed(\Database\Seeders\StarterTemplatesSeeder::class);
-        $this->seed(\Database\Seeders\StarterTemplatesSeeder::class); // safe to run twice
+        $this->seed(StarterTemplatesSeeder::class);
+        $this->seed(StarterTemplatesSeeder::class); // safe to run twice
         $this->assertSame(10, Template::count());
         $this->assertTrue(Template::where('category', 'school')->exists() && Template::where('category', 'tiles')->exists());
         $admin = $this->user([], 'admin');
