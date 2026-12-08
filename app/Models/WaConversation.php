@@ -27,6 +27,8 @@ class WaConversation extends Model
             'last_inbound_at' => 'datetime',
             'ad_entry_at' => 'datetime',
             'entry_window_until' => 'datetime',
+            'meta_pricing_at' => 'datetime',
+            'entry_denied_at' => 'datetime',
         ];
     }
 

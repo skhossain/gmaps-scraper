@@ -81,6 +81,7 @@ class Inbox
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
             'unread' => $c->unread, 'lead_status' => $c->lead_status, 'notes_count' => (int) $c->notes_count, 'window_open' => $c->windowOpen(), 'can_send' => $c->canSendFreeForm(), 'call_permission' => $c->call_permission,
             'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
+            'meta_pricing' => $c->meta_pricing, 'entry_denied' => $c->entry_denied_at !== null && $c->entry_denied_at->gte($c->ad_entry_at),
             'entry_window_open' => $c->entryWindowOpen(), 'entry_window_until' => $c->entryWindowOpen() ? $c->entry_window_until : null,
         ];
     }
@@ -110,8 +111,8 @@ class Inbox
 
     /**
      * Meta's free entry point window: the customer came from a Click-to-WhatsApp ad and we replied within the 24 hours
-     * after their message. It runs from our reply for up to 7 days; while it is open Meta charges nothing for templates.
-     * Opened once per ad click (a later ad click, once the window is over, opens a new one).
+     * after their message. It runs for 7 days from the time the ad message arrived; while it is open Meta charges nothing for templates.
+     * Every ad click answered in time starts its own 7 days, also while an earlier window is still open.
      */
     private function openEntryWindow(string $waId): void
     {
@@ -119,13 +120,14 @@ class Inbox
             return;
         }
         $c = WaConversation::find($waId);
-        if (! $c || ! $c->ad_entry_at || $c->ad_entry_at->lt(now()->subDay()) || $c->entry_window_until?->isFuture()) {
+        if (! $c || ! $c->ad_entry_at || $c->ad_entry_at->lt(now()->subDay()) || $c->entry_denied_at?->gte($c->ad_entry_at)) {
             return;
         }
-        if ($c->entry_window_until && $c->entry_window_until->gt($c->ad_entry_at)) {
-            return; // this ad click already had its window
+        $until = $c->ad_entry_at->copy()->addDays(7);
+        if ($c->entry_window_until?->gte($until)) {
+            return; // never shorten a window
         }
-        $c->update(['entry_window_until' => now()->addDays(7)]);
+        $c->update(['entry_window_until' => $until]);
     }
 
     /* ---------- incoming (webhook) ---------- */
@@ -205,13 +207,49 @@ class Inbox
     {
         $m = WaChatMessage::where('wa_message_id', $status['id'] ?? '')->first();
         $rank = ['sent' => 1, 'delivered' => 2, 'read' => 3, 'failed' => 4];
-        if (! $m || ($rank[$status['status'] ?? ''] ?? 0) <= ($rank[$m->status] ?? 0)) {
+        if (! $m) {
             return null;
+        }
+        // Read before the rank check: Meta puts the price on the "sent" status too, which we already have.
+        $priced = $this->applyPricing($m, $status['pricing']['type'] ?? null);
+        if (($rank[$status['status'] ?? ''] ?? 0) <= ($rank[$m->status] ?? 0)) {
+            return $priced ? $m : null;
         }
         $err = $status['errors'][0] ?? null;
         $m->update(['status' => $status['status'], 'error' => $err ? trim(($err['code'] ?? '').' '.($err['title'] ?? $err['message'] ?? '')) : $m->error]);
 
         return $m;
+    }
+
+    /**
+     * Meta's word on what a message of ours costs. Webhooks do not say which phone the customer uses, so this is how we
+     * learn whether the ad window was really given: a charged ("regular") message after the ad click closes it.
+     */
+    private function applyPricing(WaChatMessage $m, ?string $type): bool
+    {
+        if (! $type || $m->pricing_type === $type) {
+            return false;
+        }
+        $m->update(['pricing_type' => $type]);
+        if (! $c = WaConversation::find($m->wa_id)) {
+            return true;
+        }
+        $changes = [];
+        if (! $c->meta_pricing_at || $m->created_at->gte($c->meta_pricing_at)) { // statuses can arrive out of order
+            $changes = ['meta_pricing' => $type, 'meta_pricing_at' => $m->created_at];
+        }
+        if ($c->ad_entry_at && $m->created_at->gte($c->ad_entry_at)) {
+            if ($type === 'regular') {
+                $changes += ['entry_denied_at' => $m->created_at, 'entry_window_until' => null];
+            } elseif ($type === 'free_entry_point') {
+                $changes += ['entry_denied_at' => null];
+            }
+        }
+        if ($changes) {
+            $c->update($changes);
+        }
+
+        return true;
     }
 
     /* ---------- outgoing (agents) ---------- */

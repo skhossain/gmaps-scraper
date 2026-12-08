@@ -247,14 +247,14 @@ class WhatsAppTest extends TestCase
         $tpl = ['template' => ['name' => 'hello_x', 'language' => 'bn', 'params' => [], 'preview' => 'Hello']];
 
         // Customer from an ad; we answer within 24 h: templates become free for 7 days.
-        $in = $this->incoming('8801711111111', 'wamid.e1', 'price?');
+        $in = $this->incoming('8801711111111', 'wamid.e1', 'price?', time() - 5 * 3600);
         $in['messages'][0]['referral'] = ['source_id' => 'AD-1', 'source_type' => 'ad'];
         $this->webhook($in)->assertOk();
         $this->assertFalse(WaConversation::find('8801711111111')->entryWindowOpen()); // not before we reply
         $this->actingAs($agent)->postJson('/api/inbox/8801711111111/messages', ['text' => 'Hello'])->assertOk()
             ->assertJsonPath('conversation.entry_window_open', true);
         $until = WaConversation::find('8801711111111')->entry_window_until;
-        $this->assertTrue($until->between(now()->addDays(7)->subMinute(), now()->addDays(7)->addMinute()));
+        $this->assertTrue($until->equalTo(WaConversation::find('8801711111111')->ad_entry_at->addDays(7))); // from their message, not from our reply
 
         // Three days later the normal 24 h window is long closed, but the template is still free (no paid permission needed).
         $this->travel(3)->days();
@@ -290,6 +290,87 @@ class WhatsAppTest extends TestCase
         $this->actingAs($admin)->putJson('/api/settings', ['freeEntryWindow' => false])->assertOk()->assertJsonPath('settings.freeEntryWindow', false);
         $this->assertFalse(WaConversation::find('8801711111111')->entryWindowOpen());
         $this->actingAs($agent)->putJson('/api/settings', ['freeEntryWindow' => true])->assertForbidden(); // admin only
+    }
+
+    public function test_a_new_ad_click_inside_an_open_window_starts_seven_new_days(): void
+    {
+        $n = 0;
+        Http::fake(['graph.facebook.com/*' => function () use (&$n) {
+            return Http::response(['messages' => [['id' => 'wamid.again'.++$n]]]);
+        }]);
+        $agent = $this->user(['inbox.view', 'inbox.send']);
+        $click = function (string $id) {
+            $in = $this->incoming('8801755555555', $id, 'hi', now()->timestamp);
+            $in['messages'][0]['referral'] = ['source_id' => 'AD-1', 'source_type' => 'ad'];
+            $this->webhook($in)->assertOk();
+        };
+        $reply = fn () => $this->actingAs($agent)->postJson('/api/inbox/8801755555555/messages', ['text' => 'Hello'])->assertOk();
+        $conv = fn () => WaConversation::find('8801755555555');
+
+        $click('wamid.a1');
+        $reply();
+        $first = $conv()->entry_window_until;
+
+        $this->travel(5)->days();
+        $click('wamid.a2');
+        $this->assertTrue($conv()->entry_window_until->equalTo($first)); // not before we reply
+        $reply();
+        $this->assertTrue($conv()->entry_window_until->equalTo($conv()->ad_entry_at->addDays(7)));
+        $this->assertTrue($conv()->entry_window_until->gt($first));
+    }
+
+    public function test_meta_pricing_confirms_or_closes_the_ad_window(): void
+    {
+        $n = 0;
+        Http::fake(['graph.facebook.com/*' => function () use (&$n) {
+            return Http::response(['messages' => [['id' => 'wamid.p'.++$n]]]);
+        }]);
+        $agent = $this->user(['inbox.view', 'inbox.send']);
+        $in = $this->incoming('8801766666666', 'wamid.ad', 'hi');
+        $in['messages'][0]['referral'] = ['source_id' => 'AD-1', 'source_type' => 'ad'];
+        $this->webhook($in)->assertOk();
+        $reply = fn () => $this->actingAs($agent)->postJson('/api/inbox/8801766666666/messages', ['text' => 'Hello'])->assertOk();
+        $price = fn (string $id, string $type) => $this->webhook(['statuses' => [['id' => $id, 'status' => 'sent', 'recipient_id' => '8801766666666', 'pricing' => ['type' => $type]]]])->assertOk();
+        $conv = fn () => WaConversation::find('8801766666666');
+
+        $reply();
+        $price('wamid.p1', 'free_entry_point');
+        $this->assertSame('free_entry_point', $conv()->meta_pricing);
+        $this->assertSame('free_entry_point', WaChatMessage::where('wa_message_id', 'wamid.p1')->value('pricing_type'));
+        $this->assertTrue($conv()->entryWindowOpen());
+
+        $reply();
+        $price('wamid.p2', 'regular');
+        $this->assertSame('regular', $conv()->meta_pricing);
+        $this->assertFalse($conv()->entryWindowOpen());
+
+        $reply(); // still within 24 h of the ad click, but Meta has said no
+        $this->assertFalse($conv()->entryWindowOpen());
+    }
+
+    public function test_ad_customers_can_be_filtered_and_are_counted_per_ad(): void
+    {
+        foreach (['8801711111111' => 'AD-1', '8801722222222' => 'AD-1', '8801733333333' => 'AD-2', '8801744444444' => null] as $from => $adId) {
+            $in = $this->incoming((string) $from, "wamid.{$from}", 'hi');
+            if ($adId) {
+                $in['messages'][0]['referral'] = ['source_id' => $adId, 'source_type' => 'ad'];
+            }
+            $this->webhook($in)->assertOk();
+        }
+        WaConversation::find('8801711111111')->update(['lead_status' => 'customer']);
+        $first = AdSource::where('source_id', 'AD-1')->value('id');
+        $admin = $this->user([], 'admin');
+
+        $this->actingAs($admin)->getJson('/api/inbox/conversations?ad=any')->assertJsonPath('total', 3);
+        $this->actingAs($admin)->getJson("/api/inbox/conversations?ad={$first}")->assertJsonPath('total', 2);
+        $this->actingAs($admin)->getJson('/api/inbox/conversations?ad=unknown')->assertJsonPath('total', 0);
+        $this->actingAs($admin)->get('/templates')->assertInertia(fn ($page) => $page
+            ->has('adReport', 2)
+            ->where('adReport.0.id', $first)
+            ->where('adReport.0.total', 2)
+            ->where('adReport.0.statuses.customer', 1)
+            ->where('adReport.0.statuses.none', 1));
+        $this->actingAs($this->user(['templates.manage']))->get('/templates')->assertInertia(fn ($page) => $page->has('adReport', 0));
     }
 
     public function test_templates_carry_a_category_and_the_starter_set_exists(): void

@@ -5,7 +5,7 @@ import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
 import { fillTemplate, TEMPLATE_FIELDS } from '@/lib/messaging';
 
-const props = defineProps({ templates: Array, settings: Object, minDelayRange: Array, sample: Object, projects: Array, categories: Object, adSources: Array });
+const props = defineProps({ templates: Array, settings: Object, minDelayRange: Array, sample: Object, projects: Array, categories: Object, adSources: Array, adReport: Array, statuses: Object });
 const { user, can } = useAuth();
 
 const list = ref([...props.templates]);
@@ -195,7 +195,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     <span>
                         <span class="font-medium">Free window for Click-to-WhatsApp ad customers (up to 7 days)</span><br />
                         <span class="text-xs text-slate-500">
-                            When a customer messages from a Facebook/Instagram ad and we reply within 24 hours, Meta does not charge for templates for up to 7 days after our reply
+                            When a customer messages from a Facebook/Instagram ad and we reply within 24 hours, Meta does not charge for templates for up to 7 days from the customer's ad message
                             ("free entry point" window). While it is open, the inbox shows it and agents without the paid-messages permission can send templates to that customer.
                             Normal text, photos and files can also be sent in these 7 days, but Meta may reject them after the usual 24 hours. Turn this off to allow normal messages in the 24-hour window only.
                         </span>
@@ -346,6 +346,24 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     <button class="text-xs text-red-600 hover:underline" @click="removeProject(p)">Delete</button>
                 </li>
             </ul>
+            <h3 class="mt-6 text-sm font-semibold">Ad report</h3>
+            <p class="mt-1 mb-2 text-xs text-slate-500">Customers from each ad by their status in the inbox (all time). A customer who came from several ads counts under the last one. Click a number of customers to see their chats.</p>
+            <div class="overflow-x-auto">
+                <table v-if="adReport.length" class="w-full text-left text-sm">
+                    <thead class="text-xs text-slate-500 uppercase">
+                        <tr><th class="py-1 pr-3">Ad</th><th class="py-1 pr-3 text-right">Customers</th><th v-for="(label, key) in statuses" :key="key" class="py-1 pr-3 text-right">{{ label }}</th><th class="py-1 text-right">No status</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="r in adReport" :key="r.id || 'unknown'" class="border-t border-slate-100">
+                            <td class="py-2 pr-3"><span class="font-medium">{{ r.id ? r.headline || 'Ad ' + r.source_id : 'Ad not known (marked by hand)' }}</span><br v-if="r.id" /><span v-if="r.id" class="text-xs text-slate-400">{{ r.source_id }}</span></td>
+                            <td class="py-2 pr-3 text-right"><a :href="`/inbox?ad=${r.id || 'unknown'}`" class="font-semibold text-brand-600 hover:underline">{{ r.total }}</a></td>
+                            <td v-for="(label, key) in statuses" :key="key" class="py-2 pr-3 text-right">{{ r.statuses[key] || 0 }}</td>
+                            <td class="py-2 text-right">{{ r.statuses.none || 0 }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <p v-else class="py-3 text-sm text-slate-500">No ad customers yet.</p>
+            </div>
             <h3 class="mt-6 mb-2 text-sm font-semibold">Ads seen so far</h3>
             <div class="overflow-x-auto">
                 <table class="w-full text-left text-sm">

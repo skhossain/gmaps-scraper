@@ -16,7 +16,8 @@ class ProjectController extends Controller
     /** For pickers and filters in the inbox. */
     public function index(): JsonResponse
     {
-        return response()->json(['projects' => Project::orderBy('name')->get(['id', 'name', 'active']), 'categories' => config('crm.categories'), 'sources' => config('crm.sources'), 'statuses' => config('crm.statuses')]);
+        return response()->json(['projects' => Project::orderBy('name')->get(['id', 'name', 'active']), 'categories' => config('crm.categories'), 'sources' => config('crm.sources'), 'statuses' => config('crm.statuses'),
+            'ads' => AdSource::orderByDesc('id')->limit(100)->get(['id', 'source_id', 'headline'])]);
     }
 
     public function store(Request $request): JsonResponse

@@ -11,7 +11,7 @@ import { waNumber, fillTemplate } from '@/lib/messaging';
 import { on } from '@/lib/realtime';
 import { startCall, callState } from '@/lib/calls';
 
-const props = defineProps({ configured: Boolean, open: String });
+const props = defineProps({ configured: Boolean, open: String, ad: String });
 const { can } = useAuth();
 // Paid WhatsApp messages (templates, anything outside the free 24-hour window) need their own permission.
 const canPaid = computed(() => can('whatsapp.paid'));
@@ -29,14 +29,19 @@ const sources = ref({});
 const statuses = ref({});
 const categoryFilter = ref(''); // '' = all, 'none', or a business type key
 const statusFilter = ref('');   // '' = all, 'none', or a status key
-const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value));
+const adFilter = ref(props.ad || ''); // '' = all, 'any' = from any ad, 'unknown', or an ad's id
+const ads = ref([]);
+const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value || adFilter.value));
+// What Meta says our message costs (from its delivery reports).
+const PRICING = { regular: 'Charged', free_entry_point: 'Free (ad)', free_customer_service: 'Free' };
+const PRICING_LINE = { regular: 'Meta is charging for your last message to this customer.', free_entry_point: 'Meta confirmed: your last message was free (ad window).', free_customer_service: 'Meta: your last message was free, but not because of an ad window.' };
 const STATUS_COLORS = { most_interested: 'bg-emerald-600 text-white', interested: 'bg-emerald-100 text-emerald-800', follow_up: 'bg-amber-100 text-amber-800', demo_done: 'bg-sky-100 text-sky-800', customer: 'bg-violet-100 text-violet-800', not_interested: 'bg-red-100 text-red-700' };
-watch([projectFilter, categoryFilter, statusFilter], () => loadList());
+watch([projectFilter, categoryFilter, statusFilter, adFilter], () => loadList());
 const listTotal = ref(0); // all chats matching the search / project filter (the list itself loads 50 at a time)
 let listReq = 0;
 async function loadList() {
     const mine = ++listReq;
-    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '') + (categoryFilter.value ? '&category=' + categoryFilter.value : '') + (statusFilter.value ? '&status=' + statusFilter.value : '')).catch(() => null);
+    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '') + (categoryFilter.value ? '&category=' + categoryFilter.value : '') + (statusFilter.value ? '&status=' + statusFilter.value : '') + (adFilter.value ? '&ad=' + adFilter.value : '')).catch(() => null);
     if (d && mine === listReq) { convs.value = d.conversations; listTotal.value = d.total ?? d.conversations.length; }
 }
 let searchTimer;
@@ -101,7 +106,7 @@ async function refreshThread() {
     // Delivery ticks of recent outgoing messages
     messages.value = messages.value.map((m) => {
         const s = d.statuses?.[m.id];
-        return s && s.status !== m.status ? { ...m, status: s.status, error: s.error } : m;
+        return s && (s.status !== m.status || s.pricing_type !== m.pricing_type) ? { ...m, status: s.status, error: s.error, pricing_type: s.pricing_type } : m;
     });
     if (d.messages.length) {
         const stick = atBottom();
@@ -473,7 +478,7 @@ function onMessage(d) {
 }
 function onStatus(d) {
     if (d.waId !== current.value) return;
-    messages.value = messages.value.map((m) => (m.id === d.id ? { ...m, status: d.status, error: d.error } : m));
+    messages.value = messages.value.map((m) => (m.id === d.id ? { ...m, status: d.status, error: d.error, pricing_type: d.pricing_type } : m));
 }
 const onVisible = () => { if (!document.hidden) { loadList(); refreshThread(); } };
 // The Android app's back button asks the page first: an open chat returns to the chat list.
@@ -488,7 +493,7 @@ const appBack = () => {
 onMounted(() => {
     window.__crmBack = appBack;
     loadList();
-    api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; statuses.value = d.statuses || {}; }).catch(() => {});
+    api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; statuses.value = d.statuses || {}; ads.value = d.ads || []; }).catch(() => {});
     api('GET', '/api/templates').then((d) => { quick.templates = d.templates; Object.assign(quick.settings, d.settings || {}); }).catch(() => {});
     if (props.open) openConversation(props.open);
     offs.push(on('inbox', 'wa.message', onMessage), on('inbox', 'wa.status', onStatus), on('inbox', 'wa.deleted', onDeleted));
@@ -603,6 +608,11 @@ async function setCalling(enabled) {
                             <option value="">All statuses</option><option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option><option value="none">No status</option>
                         </select>
                     </div>
+                    <select v-model="adFilter" class="input w-full px-1 text-xs" title="Show customers who came from an ad">
+                        <option value="">All customers (ad or not)</option><option value="any">From any ad</option>
+                        <option v-for="a in ads" :key="a.id" :value="String(a.id)">Ad: {{ a.headline || a.source_id }} ({{ String(a.source_id).slice(-6) }})</option>
+                        <option value="unknown">Ad not known (marked by hand)</option>
+                    </select>
                 </div>
                 <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">{{ filtered ? 'No chats match this search or filter.' : 'No conversations yet. Messages customers send to your WhatsApp number appear here.' }}</p>
                 <ul v-if="tab === 'chats'" class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
@@ -654,13 +664,16 @@ async function setCalling(enabled) {
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
                     <button class="flex w-full items-center justify-between gap-2 border-b px-3 py-1.5 text-left text-xs lg:hidden" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'" @click="showInfo = !showInfo">
-                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Ad customer window until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
+                        <span class="truncate">{{ conv.window_open ? 'Window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Ad customer window until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
                         <span class="shrink-0 font-semibold">{{ showInfo ? 'Hide ▴' : 'Details ▾' }}</span>
                     </button>
                     <p class="border-b px-3 py-1.5 text-xs" :class="[{ 'max-lg:hidden': !showInfo }, conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900']">
-                        <template v-if="conv.window_open">Free window: normal messages can be sent free until {{ formatTime(windowUntil) }}.<template v-if="conv.entry_window_open"> Templates are also free until {{ formatTime(conv.entry_window_until) }} (ad customer).</template></template>
+                        <template v-if="conv.window_open">Normal messages can be sent until {{ formatTime(windowUntil) }}.<template v-if="conv.entry_window_open"> Templates are also free until {{ formatTime(conv.entry_window_until) }} (ad customer).</template></template>
                         <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: the ad customer window is open until {{ formatTime(conv.entry_window_until) }}. You can send any message. Meta may reject a normal message after 24 hours (it shows as failed); an approved template still goes.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
+                    </p>
+                    <p v-if="PRICING_LINE[conv.meta_pricing]" class="border-b px-3 py-1 text-xs" :class="conv.meta_pricing === 'regular' ? 'border-amber-100 bg-amber-50 font-semibold text-amber-900' : 'border-emerald-100 bg-emerald-50 text-emerald-800'">
+                        {{ PRICING_LINE[conv.meta_pricing] }}<template v-if="conv.entry_denied"> The 7-day ad window was closed in the app.</template>
                     </p>
                     <div v-if="can('inbox.tag') || can('inbox.ad_window') || conv.lead_status || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs" :class="{ 'max-lg:hidden': !showInfo }">
                         <template v-if="can('inbox.tag')">
@@ -716,6 +729,7 @@ async function setCalling(enabled) {
                                         </span>
                                         <span>
                                             <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatMessageTime(m.created_at) }}
+                                            <span v-if="m.direction === 'out' && PRICING[m.pricing_type]" :class="m.pricing_type === 'regular' ? 'font-semibold text-amber-700' : 'text-emerald-700'">· {{ PRICING[m.pricing_type] }}</span>
                                             <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
                                         </span>
                                         <button v-if="can('inbox.delete')" type="button" class="rounded px-1.5 py-1 text-slate-400 hover:text-red-600" title="Delete from this CRM inbox (the customer keeps it)" @click="deleteMessage(m)">🗑</button>

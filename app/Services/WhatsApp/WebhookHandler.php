@@ -6,6 +6,7 @@ use App\Models\Business;
 use App\Models\ContactNote;
 use App\Models\Message;
 use App\Models\User;
+use App\Models\WaConversation;
 use App\Services\Push;
 use App\Support\Realtime;
 use Illuminate\Support\Facades\Log;
@@ -108,7 +109,10 @@ class WebhookHandler
     private function onStatus(array $status): void
     {
         if ($chat = $this->inbox->applyStatus($status)) {
-            Realtime::send('inbox', 'wa.status', ['waId' => $chat->wa_id, 'id' => $chat->id, 'status' => $chat->status, 'error' => $chat->error]);
+            Realtime::send('inbox', 'wa.status', ['waId' => $chat->wa_id, 'id' => $chat->id, 'status' => $chat->status, 'error' => $chat->error, 'pricing_type' => $chat->pricing_type]);
+            if (isset($status['pricing']) && ($conv = WaConversation::find($chat->wa_id))) { // the free / charged line of the chat
+                Realtime::send('inbox', 'wa.message', ['waId' => $chat->wa_id, 'conversation' => Inbox::present($conv)]);
+            }
         }
         $msg = Message::where('wa_message_id', $status['id'] ?? '')->first();
         if (! $msg || ! ($business = Business::find($msg->business_id))) {

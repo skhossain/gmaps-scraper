@@ -5,18 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
 use App\Models\WaNote;
+use App\Services\WhatsApp\ChatMedia;
 use App\Services\WhatsApp\Inbox;
 use App\Services\WhatsApp\WhatsAppClient;
 use App\Support\Audit;
 use App\Support\Realtime;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
-use App\Services\WhatsApp\ChatMedia;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /** WhatsApp inbox: conversations, messages, sending, received media. */
@@ -29,6 +29,7 @@ class InboxController extends Controller
         return Inertia::render('Inbox/Index', [
             'configured' => $this->wa->configured(),
             'open' => $request->query('wa') ? preg_replace('/\D/', '', (string) $request->query('wa')) : null,
+            'ad' => preg_match('/^(any|unknown|\d{1,18})$/', (string) $request->query('ad')) ? (string) $request->query('ad') : '', // a link from the ad report
         ]);
     }
 
@@ -51,6 +52,13 @@ class InboxController extends Controller
                 $v === 'none' ? $q->whereNull($column) : $q->where($column, $v);
             }
         }
+        // 'any' = every ad customer, 'unknown' = marked as one but Meta sent no ad, or an ad's id
+        match ($ad = (string) $request->query('ad', '')) {
+            '' => null,
+            'any' => $q->where(fn ($w) => $w->whereNotNull('ad_source_id')->orWhere('source', 'ad')),
+            'unknown' => $q->whereNull('ad_source_id')->where('source', 'ad'),
+            default => $q->where('ad_source_id', (int) $ad),
+        };
         $total = (clone $q)->limit(null)->toBase()->getCountForPagination();
         if ($before = $request->query('before')) {
             $q->where('last_message_at', '<', $before);
@@ -76,7 +84,7 @@ class InboxController extends Controller
                 'conversation' => Inbox::present($conv),
                 'messages' => $q->where('id', '>', $after)->orderBy('id')->limit(200)->get(),
                 'statuses' => WaChatMessage::where('wa_id', $waId)->where('direction', 'out')->orderByDesc('id')->limit(50)
-                    ->get(['id', 'status', 'error'])->keyBy('id'),
+                    ->get(['id', 'status', 'error', 'pricing_type'])->keyBy('id'),
             ]);
         } else {
             $messages = $q->when($request->integer('before'), fn ($w, $b) => $w->where('id', '<', $b))
@@ -119,7 +127,7 @@ class InboxController extends Controller
             $first = Carbon::parse($first);
             $until = $first->copy()->addDays(7);
             abort_if($until->isPast(), 422, 'The 7 days from their first message ('.$first->format('M j, Y H:i').') are already over.');
-            $conv->update(['ad_entry_at' => $first, 'entry_window_until' => $until] + ($conv->source ? [] : ['source' => 'ad']));
+            $conv->update(['ad_entry_at' => $first, 'entry_window_until' => $until, 'entry_denied_at' => null] + ($conv->source ? [] : ['source' => 'ad']));
         } else {
             $conv->update(['entry_window_until' => null]);
         }
