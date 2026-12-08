@@ -11,6 +11,16 @@ return [
         'other' => 'Other',
     ],
 
+    // How far a customer is (key => label), set by hand in the inbox. Shown in this order.
+    'statuses' => [
+        'most_interested' => 'Most interested',
+        'interested' => 'Interested',
+        'follow_up' => 'Follow up later',
+        'demo_done' => 'Demo done',
+        'customer' => 'Became customer',
+        'not_interested' => 'Not interested',
+    ],
+
     // Where a customer came from (key => label). An ad sets 'ad' by itself; the others are chosen by hand.
     'sources' => [
         'ad' => 'Facebook / Instagram ad',

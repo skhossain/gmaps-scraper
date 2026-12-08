@@ -16,7 +16,7 @@ const LABELS = {
     'auth.password_change': 'Changed own password',
     'user.create': 'Created user', 'user.delete': 'Deleted user', 'user.password': 'Reset password', 'user.access': 'Changed access',
     'call.incoming': 'Incoming call', 'call.answer': 'Answered call', 'call.reject': 'Rejected call', 'call.hangup': 'Hung up', 'call.start': 'Placed call', 'call.ended': 'Call ended',
-    'wa.send': 'Sent WhatsApp message', 'wa.forward': 'Forwarded WhatsApp message', 'wa.template': 'Sent WhatsApp template', 'wa.call_permission_request': 'Asked call permission',
+    'wa.send': 'Sent WhatsApp message', 'wa.forward': 'Forwarded WhatsApp message', 'wa.note': 'Added WhatsApp note', 'wa.status': 'Changed customer status', 'wa.delete_note': 'Deleted WhatsApp note', 'wa.template': 'Sent WhatsApp template', 'wa.call_permission_request': 'Asked call permission',
     'bulk.start': 'Started bulk send', 'bulk.stop': 'Stopped bulk send',
     'message.log': 'Logged message', 'message.status': 'Changed message status', 'message.delete': 'Deleted message',
     'note.add': 'Added note', 'note.delete': 'Deleted note',

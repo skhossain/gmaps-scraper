@@ -4,6 +4,7 @@ import { Link } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import ImageViewer from '@/components/ImageViewer.vue';
 import ForwardDialog from '@/components/ForwardDialog.vue';
+import NotesDialog from '@/components/NotesDialog.vue';
 import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
 import { waNumber, fillTemplate } from '@/lib/messaging';
@@ -25,12 +26,17 @@ const projectFilter = ref(''); // '' = all, 'none' = chats without a project, or
 const projects = ref([]);
 const categories = ref({});
 const sources = ref({});
-watch(projectFilter, () => loadList());
+const statuses = ref({});
+const categoryFilter = ref(''); // '' = all, 'none', or a business type key
+const statusFilter = ref('');   // '' = all, 'none', or a status key
+const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value));
+const STATUS_COLORS = { most_interested: 'bg-emerald-600 text-white', interested: 'bg-emerald-100 text-emerald-800', follow_up: 'bg-amber-100 text-amber-800', demo_done: 'bg-sky-100 text-sky-800', customer: 'bg-violet-100 text-violet-800', not_interested: 'bg-red-100 text-red-700' };
+watch([projectFilter, categoryFilter, statusFilter], () => loadList());
 const listTotal = ref(0); // all chats matching the search / project filter (the list itself loads 50 at a time)
 let listReq = 0;
 async function loadList() {
     const mine = ++listReq;
-    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '')).catch(() => null);
+    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '') + (categoryFilter.value ? '&category=' + categoryFilter.value : '') + (statusFilter.value ? '&status=' + statusFilter.value : '')).catch(() => null);
     if (d && mine === listReq) { convs.value = d.conversations; listTotal.value = d.total ?? d.conversations.length; }
 }
 let searchTimer;
@@ -125,7 +131,12 @@ const photo = ref(null); // URL of the photo open in the viewer
 const replying = ref(null);   // the message the next one quotes
 const forwarding = ref(null); // the message being forwarded
 const copiedId = ref(null);
-watch(current, () => { replying.value = null; forwarding.value = null; });
+const showNotes = ref(false);
+watch(current, () => { replying.value = null; forwarding.value = null; showNotes.value = false; });
+function onNotesChanged(c) {
+    if (c.wa_id === current.value) conv.value = c;
+    loadList();
+}
 const FORWARDABLE = ['text', 'template', 'button', 'interactive'];
 const canForward = (m) => can('inbox.send') && (isMedia(m) || (FORWARDABLE.includes(m.type) && !!m.body));
 const canReply = (m) => can('inbox.send') && !!conv.value?.window_open && !!m.wa_message_id && m.status !== 'failed';
@@ -323,6 +334,14 @@ async function setEntryWindow(enabled) {
         alert(e.message);
     }
 }
+async function saveStatus(status) {
+    try {
+        conv.value = (await api('PUT', `/api/inbox/${current.value}/status`, { status })).conversation;
+        loadList();
+    } catch (e) {
+        sendError.value = e.message;
+    }
+}
 async function saveTag(patch) {
     try {
         const d = await api('PUT', `/api/inbox/${current.value}/tag`, { project_id: conv.value.project_id || null, category: conv.value.category || null, source: conv.value.source || null, ...patch });
@@ -440,8 +459,8 @@ const offs = [];
 let listSoon;
 const reloadListSoon = () => { clearTimeout(listSoon); listSoon = setTimeout(loadList, 300); };
 function onMessage(d) {
+    if (d.waId === current.value && d.conversation) conv.value = d.conversation; // also a change of status, tag or notes
     if (d.waId === current.value && d.message) {
-        if (d.conversation) conv.value = d.conversation;
         if (!messages.value.some((x) => x.id === d.message.id)) {
             const stick = atBottom();
             messages.value.push(d.message);
@@ -461,6 +480,7 @@ const onVisible = () => { if (!document.hidden) { loadList(); refreshThread(); }
 // An open photo is closed by the app's ordinary "go back", so it is left to that.
 const appBack = () => {
     if (forwarding.value) { forwarding.value = null; return true; }
+    if (showNotes.value) { showNotes.value = false; return true; }
     if (photo.value || !viewing.value) return false;
     back();
     return true;
@@ -468,7 +488,7 @@ const appBack = () => {
 onMounted(() => {
     window.__crmBack = appBack;
     loadList();
-    api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; }).catch(() => {});
+    api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; statuses.value = d.statuses || {}; }).catch(() => {});
     api('GET', '/api/templates').then((d) => { quick.templates = d.templates; Object.assign(quick.settings, d.settings || {}); }).catch(() => {});
     if (props.open) openConversation(props.open);
     offs.push(on('inbox', 'wa.message', onMessage), on('inbox', 'wa.status', onStatus), on('inbox', 'wa.deleted', onDeleted));
@@ -570,13 +590,21 @@ async function setCalling(enabled) {
                     </ul>
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
-                <div v-if="tab === 'chats'" class="flex gap-2 p-2">
-                    <input v-model="search" type="search" class="input min-w-0 flex-1" placeholder="Search name or number" @input="onSearch" />
-                    <select v-if="projects.length" v-model="projectFilter" class="input w-auto max-w-[9rem]" title="Show one project's chats">
-                        <option value="">All projects</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="none">No project</option>
-                    </select>
+                <div v-if="tab === 'chats'" class="flex flex-col gap-2 p-2">
+                    <input v-model="search" type="search" class="input w-full" placeholder="Search name or number" @input="onSearch" />
+                    <div class="flex w-full gap-2">
+                        <select v-if="projects.length" v-model="projectFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show one project's chats">
+                            <option value="">All projects</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="none">No project</option>
+                        </select>
+                        <select v-model="categoryFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show one business type">
+                            <option value="">All types</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option><option value="none">No type</option>
+                        </select>
+                        <select v-model="statusFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show customers with one status">
+                            <option value="">All statuses</option><option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option><option value="none">No status</option>
+                        </select>
+                    </div>
                 </div>
-                <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">No conversations yet. Messages customers send to your WhatsApp number appear here.</p>
+                <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">{{ filtered ? 'No chats match this search or filter.' : 'No conversations yet. Messages customers send to your WhatsApp number appear here.' }}</p>
                 <ul v-if="tab === 'chats'" class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
                     <li v-for="c in convs" :key="c.wa_id">
                         <button class="flex w-full items-start gap-3 px-3 py-2.5 text-left hover:bg-slate-50" :class="{ 'bg-brand-50': c.wa_id === current }" @click="openConversation(c.wa_id)">
@@ -590,9 +618,11 @@ async function setCalling(enabled) {
                                     <span class="truncate text-xs text-slate-500">{{ c.last_preview }}</span>
                                     <span v-if="c.unread" class="shrink-0 rounded-full bg-emerald-600 px-1.5 text-[11px] font-bold text-white">{{ c.unread }}</span>
                                 </span>
-                                <span v-if="c.project_name || c.category" class="mt-0.5 flex flex-wrap gap-1 text-[10px] font-semibold">
+                                <span v-if="c.lead_status || c.project_name || c.category || c.notes_count" class="mt-0.5 flex flex-wrap gap-1 text-[10px] font-semibold">
+                                    <span v-if="c.lead_status" class="rounded-full px-1.5" :class="STATUS_COLORS[c.lead_status] || 'bg-slate-100 text-slate-600'">{{ statuses[c.lead_status] || c.lead_status }}</span>
                                     <span v-if="c.project_name" class="rounded-full bg-slate-100 px-1.5 text-slate-600">{{ c.project_name }}</span>
                                     <span v-if="c.category" class="rounded-full bg-brand-50 px-1.5 text-brand-700">{{ categories[c.category] || c.category }}</span>
+                                    <span v-if="c.notes_count" class="rounded-full bg-amber-100 px-1.5 text-amber-800" title="Has notes">📝 {{ c.notes_count }}</span>
                                 </span>
                             </span>
                         </button>
@@ -619,11 +649,12 @@ async function setCalling(enabled) {
                                 <a :href="`https://wa.me/${conv.wa_id}`" target="_blank" rel="noopener" class="block px-3 py-2 hover:bg-slate-50">💬 Open in WhatsApp</a>
                             </div>
                         </div>
+                        <button class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Notes about this customer (only your team sees them)" aria-label="Notes" @click="showNotes = true">📝<span class="max-sm:hidden"> Notes</span><span v-if="conv.notes_count" class="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">{{ conv.notes_count }}</span></button>
                         <button v-if="can('calls.make') && conv.window_open && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
                         <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
                     <button class="flex w-full items-center justify-between gap-2 border-b px-3 py-1.5 text-left text-xs lg:hidden" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'" @click="showInfo = !showInfo">
-                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Free templates until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.project_name || conv.category"> · {{ [conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
+                        <span class="truncate">{{ conv.window_open ? 'Free window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Free templates until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
                         <span class="shrink-0 font-semibold">{{ showInfo ? 'Hide ▴' : 'Details ▾' }}</span>
                     </button>
                     <p class="border-b px-3 py-1.5 text-xs" :class="[{ 'max-lg:hidden': !showInfo }, conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900']">
@@ -631,8 +662,11 @@ async function setCalling(enabled) {
                         <template v-else-if="conv.entry_window_open">Normal window closed, but this customer came from an ad and we replied in time: Meta's free entry window is open until {{ formatTime(conv.entry_window_until) }}, so approved templates are free until then.</template>
                         <template v-else>Free window closed (the customer has not written in the last 24 hours): only an approved template can be sent, and Meta charges for it.</template>
                     </p>
-                    <div v-if="can('inbox.tag') || can('inbox.ad_window') || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs" :class="{ 'max-lg:hidden': !showInfo }">
+                    <div v-if="can('inbox.tag') || can('inbox.ad_window') || conv.lead_status || conv.project_name || conv.category || conv.ad_headline" class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-xs" :class="{ 'max-lg:hidden': !showInfo }">
                         <template v-if="can('inbox.tag')">
+                            <select class="input w-auto py-1 text-xs font-semibold" :value="conv.lead_status || ''" title="Customer status" @change="saveStatus($event.target.value || null)">
+                                <option value="">No status</option><option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option>
+                            </select>
                             <select v-if="projects.length" class="input w-auto py-1 text-xs" :value="conv.project_id || ''" title="Project" @change="saveTag({ project_id: $event.target.value || null })">
                                 <option value="">No project</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
                             </select>
@@ -644,6 +678,7 @@ async function setCalling(enabled) {
                             </select>
 </template>
                         <template v-else>
+                            <span v-if="conv.lead_status" class="rounded-full px-2 py-0.5 font-semibold" :class="STATUS_COLORS[conv.lead_status]">{{ statuses[conv.lead_status] || conv.lead_status }}</span>
                             <span v-if="conv.project_name" class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">{{ conv.project_name }}</span>
                             <span v-if="conv.category" class="rounded-full bg-brand-50 px-2 py-0.5 font-semibold text-brand-700">{{ categories[conv.category] || conv.category }}</span>
                         </template>
@@ -779,6 +814,7 @@ async function setCalling(enabled) {
             </section>
         </div>
         <ImageViewer v-if="photo" :src="photo" @close="photo = null" />
+        <NotesDialog v-if="showNotes && conv" :wa-id="conv.wa_id" :title="titleOf(conv)" @close="showNotes = false" @changed="onNotesChanged" />
         <ForwardDialog v-if="forwarding" :message="forwarding" @close="forwarding = null" @sent="onForwarded" />
     </AppLayout>
 </template>

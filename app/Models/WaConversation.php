@@ -57,4 +57,9 @@ class WaConversation extends Model
     {
         return $this->hasMany(WaChatMessage::class, 'wa_id', 'wa_id');
     }
+
+    public function notes(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(WaNote::class, 'wa_id', 'wa_id');
+    }
 }

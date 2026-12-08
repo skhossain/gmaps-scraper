@@ -70,11 +70,14 @@ class Inbox
     public static function present(WaConversation $c): array
     {
         $c->loadMissing('business:id,name', 'project:id,name', 'adSource:id,headline');
+        if ($c->exists && $c->notes_count === null) {
+            $c->loadCount('notes'); // the list counts them in its own query
+        }
 
         return [
             'wa_id' => $c->wa_id, 'name' => $c->name, 'business_id' => $c->business_id, 'business_name' => $c->business?->name,
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
-            'unread' => $c->unread, 'window_open' => $c->windowOpen(), 'call_permission' => $c->call_permission,
+            'unread' => $c->unread, 'lead_status' => $c->lead_status, 'notes_count' => (int) $c->notes_count, 'window_open' => $c->windowOpen(), 'call_permission' => $c->call_permission,
             'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
             'entry_window_open' => $c->entryWindowOpen(), 'entry_window_until' => $c->entryWindowOpen() ? $c->entry_window_until : null,
         ];

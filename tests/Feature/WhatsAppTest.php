@@ -115,6 +115,48 @@ class WhatsAppTest extends TestCase
         Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/messages') && $r['type'] === 'image' && $r['image']['id'] === 'MEDIA2' && $r['image']['caption'] === 'poster');
     }
 
+    /* ---------- customer status ---------- */
+
+    public function test_chats_get_a_status_and_are_filtered_by_type_and_status(): void
+    {
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.in2', 'hi'));
+        WaConversation::query()->update(['category' => 'school']);
+        $agent = $this->user(['inbox.view', 'inbox.tag']);
+
+        $this->actingAs($this->user(['inbox.view']))->putJson('/api/inbox/8801712345678/status', ['status' => 'interested'])->assertForbidden();
+        $this->actingAs($agent)->putJson('/api/inbox/8801712345678/status', ['status' => 'nonsense'])->assertStatus(422);
+        $this->actingAs($agent)->putJson('/api/inbox/8801712345678/status', ['status' => 'most_interested'])
+            ->assertOk()->assertJsonPath('conversation.lead_status', 'most_interested')->assertJsonPath('conversation.tag_manual', false);
+
+        $list = fn (string $query) => $this->actingAs($agent)->getJson('/api/inbox/conversations?'.$query)->assertOk()->json('conversations.*.wa_id');
+        $this->assertSame(['8801712345678'], $list('category=school&status=most_interested'));
+        $this->assertSame(['8801811111111'], $list('status=none'));
+        $this->assertSame([], $list('category=hospital&status=most_interested'));
+
+        $this->actingAs($agent)->putJson('/api/inbox/8801712345678/status', ['status' => null])->assertOk()->assertJsonPath('conversation.lead_status', null);
+    }
+
+    /* ---------- notes ---------- */
+
+    public function test_the_team_keeps_several_notes_per_number(): void
+    {
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi'));
+        $writer = $this->user(['inbox.view']);
+        $other = $this->user(['inbox.view']);
+        $url = '/api/inbox/8801712345678/notes';
+
+        $this->actingAs($this->user([]))->postJson($url, ['note' => 'x'])->assertForbidden();
+        $this->actingAs($writer)->postJson($url, ['note' => '   '])->assertStatus(422);
+        $first = $this->actingAs($writer)->postJson($url, ['note' => 'Has 300 students'])->assertOk()->json('note.id');
+        $this->actingAs($writer)->postJson($url, ['note' => 'Call again Sunday'])->assertOk()->assertJsonPath('conversation.notes_count', 2);
+        $this->actingAs($other)->getJson($url)->assertOk()->assertJsonPath('notes.0.note', 'Call again Sunday')->assertJsonPath('notes.1.user.username', $writer->username);
+        $this->actingAs($other)->getJson('/api/inbox/conversations')->assertJsonPath('conversations.0.notes_count', 2);
+
+        $this->actingAs($other)->deleteJson("/api/inbox/notes/{$first}")->assertForbidden();
+        $this->actingAs($writer)->deleteJson("/api/inbox/notes/{$first}")->assertOk()->assertJsonPath('conversation.notes_count', 1);
+    }
+
     /* ---------- files and deleting ---------- */
 
     public function test_agent_sends_a_file_and_it_is_deleted_from_the_crm_only_with_permission(): void

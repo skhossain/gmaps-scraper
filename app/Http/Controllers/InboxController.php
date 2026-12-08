@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
+use App\Models\WaNote;
 use App\Services\WhatsApp\Inbox;
 use App\Services\WhatsApp\WhatsAppClient;
 use App\Support\Audit;
@@ -33,7 +34,7 @@ class InboxController extends Controller
 
     public function conversations(Request $request): JsonResponse
     {
-        $q = WaConversation::query()->with('business:id,name', 'project:id,name', 'adSource:id,headline')->whereNotNull('last_message_at')
+        $q = WaConversation::query()->with('business:id,name', 'project:id,name', 'adSource:id,headline')->withCount('notes')->whereNotNull('last_message_at')
             ->orderByDesc('last_message_at')->limit(min(200, $request->integer('limit', 50) ?: 50));
         if ($s = trim((string) $request->query('search', ''))) {
             $like = '%'.addcslashes($s, '%_\\').'%';
@@ -44,6 +45,11 @@ class InboxController extends Controller
         }
         if ($p = $request->query('project')) { // a project id, or 'none' for chats without one
             $p === 'none' ? $q->whereNull('project_id') : $q->where('project_id', (int) $p);
+        }
+        foreach (['category' => 'category', 'status' => 'lead_status'] as $param => $column) { // a key, or 'none' for chats without one
+            if (($v = (string) $request->query($param, '')) !== '') {
+                $v === 'none' ? $q->whereNull($column) : $q->where($column, $v);
+            }
         }
         $total = (clone $q)->limit(null)->toBase()->getCountForPagination();
         if ($before = $request->query('before')) {
@@ -118,6 +124,55 @@ class InboxController extends Controller
             $conv->update(['entry_window_until' => null]);
         }
         Audit::log('wa.entry_window', ['wa', $conv->wa_id], ['enabled' => $enabled, 'until' => $conv->entry_window_until?->toIso8601String()]);
+        $conversation = Inbox::present($conv->fresh());
+        Realtime::send('inbox', 'wa.message', ['waId' => $conv->wa_id, 'conversation' => $conversation]);
+
+        return response()->json(['ok' => true, 'conversation' => $conversation]);
+    }
+
+    /** The team's notes about a number, newest first. */
+    public function notes(string $waId): JsonResponse
+    {
+        return response()->json(['notes' => WaNote::with('user:id,username')->where('wa_id', Inbox::waId($waId))->orderByDesc('id')->get()]);
+    }
+
+    public function storeNote(Request $request, string $waId): JsonResponse
+    {
+        $text = trim($request->validate(['note' => ['required', 'string', 'max:4000']])['note']);
+        $conv = $this->inbox->conversation(Inbox::waId($waId));
+        $note = WaNote::create(['wa_id' => $conv->wa_id, 'note' => $text, 'user_id' => $request->user()->id]);
+        Audit::log('wa.note', ['wa', $conv->wa_id], ['noteId' => $note->id, 'text' => mb_substr($text, 0, 300)]);
+
+        return $this->noteResponse($conv->wa_id, ['note' => $note->refresh()->load('user:id,username')]);
+    }
+
+    /** Only the writer of a note, or an admin, can delete it. */
+    public function destroyNote(Request $request, WaNote $note): JsonResponse
+    {
+        abort_unless($note->user_id === $request->user()->id || $request->user()->isAdmin(), 403, 'Only the person who wrote this note (or an admin) can delete it.');
+        $note->delete();
+        Audit::log('wa.delete_note', ['wa', $note->wa_id], ['noteId' => $note->id, 'text' => mb_substr($note->note, 0, 300)]);
+
+        return $this->noteResponse($note->wa_id);
+    }
+
+    /** The chat with its new note count, also pushed to the other agents' screens. */
+    private function noteResponse(string $waId, array $extra = []): JsonResponse
+    {
+        $conversation = Inbox::present(WaConversation::findOrFail($waId));
+        Realtime::send('inbox', 'wa.message', ['waId' => $waId, 'conversation' => $conversation]);
+
+        return response()->json(['ok' => true, 'conversation' => $conversation] + $extra);
+    }
+
+    /** Sets how far a customer is. Separate from tag(): it does not stop ads from setting the project and type. */
+    public function status(Request $request, string $waId): JsonResponse
+    {
+        $status = $request->validate(['status' => ['present', 'nullable', 'string', Rule::in(array_keys(config('crm.statuses')))]])['status'];
+        $conv = $this->inbox->conversation(Inbox::waId($waId));
+        $before = $conv->lead_status;
+        $conv->update(['lead_status' => $status]);
+        Audit::log('wa.status', ['wa', $conv->wa_id], ['from' => $before, 'to' => $status]);
         $conversation = Inbox::present($conv->fresh());
         Realtime::send('inbox', 'wa.message', ['waId' => $conv->wa_id, 'conversation' => $conversation]);
 
