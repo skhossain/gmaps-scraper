@@ -105,6 +105,7 @@ Route::middleware('auth')->group(function () {
                 Route::get('/inbox/{waId}', [InboxController::class, 'show'])->where('waId', '[0-9+]+');
                 Route::post('/inbox/{waId}/read', [InboxController::class, 'markRead'])->where('waId', '[0-9+]+');
             });
+            Route::post('/inbox/messages/{message}/forward', [InboxController::class, 'forward'])->middleware(['perm:inbox.view', 'perm:inbox.send']);
             Route::delete('/inbox/messages/{message}', [InboxController::class, 'destroy'])->middleware('perm:inbox.delete');
             Route::post('/inbox/{waId}/entry-window', [InboxController::class, 'entryWindow'])->middleware('perm:inbox.ad_window')->where('waId', '[0-9+]+');
             Route::put('/inbox/{waId}/tag', [InboxController::class, 'tag'])->middleware('perm:inbox.tag')->where('waId', '[0-9+]+');

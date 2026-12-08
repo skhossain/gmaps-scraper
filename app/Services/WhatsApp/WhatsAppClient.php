@@ -39,9 +39,9 @@ class WhatsAppClient
     }
 
     /** @return string|null the WhatsApp message id */
-    public function sendText(string $to, string $text): ?string
+    public function sendText(string $to, string $text, ?string $replyTo = null): ?string
     {
-        return $this->phone('messages', ['recipient_type' => 'individual', 'to' => $to, 'type' => 'text', 'text' => ['body' => $text, 'preview_url' => true]])['messages'][0]['id'] ?? null;
+        return $this->phone('messages', ['recipient_type' => 'individual', 'to' => $to, 'type' => 'text', 'text' => ['body' => $text, 'preview_url' => true]] + $this->quoting($replyTo))['messages'][0]['id'] ?? null;
     }
 
     /** @param  string[]  $params  values for {{1}}, {{2}}, ... of the template body */
@@ -74,14 +74,14 @@ class WhatsAppClient
         return (string) $res->json('id');
     }
 
-    /** @param  string  $type  image | video | audio | document (a caption is not allowed on audio) */
-    public function sendMedia(string $to, string $type, string $mediaId, ?string $caption, ?string $filename): ?string
+    /** @param  string  $type  image | video | audio | document | sticker (a caption is not allowed on audio) */
+    public function sendMedia(string $to, string $type, string $mediaId, ?string $caption, ?string $filename, ?string $replyTo = null): ?string
     {
         $media = ['id' => $mediaId]
             + ($caption !== null && $caption !== '' && $type !== 'audio' ? ['caption' => $caption] : [])
             + ($type === 'document' && $filename ? ['filename' => $filename] : []);
 
-        return $this->phone('messages', ['recipient_type' => 'individual', 'to' => $to, 'type' => $type, $type => $media])['messages'][0]['id'] ?? null;
+        return $this->phone('messages', ['recipient_type' => 'individual', 'to' => $to, 'type' => $type, $type => $media] + $this->quoting($replyTo))['messages'][0]['id'] ?? null;
     }
 
     /** Downloads a received media file. Meta's download links expire after a few minutes, so fetch on demand. */
@@ -97,6 +97,12 @@ class WhatsAppClient
         }
 
         return ['body' => $file->body(), 'mime' => $meta['mime_type'] ?? $file->header('Content-Type') ?: 'application/octet-stream'];
+    }
+
+    /** Makes the message a reply: the customer sees the quoted message above it. */
+    private function quoting(?string $wamid): array
+    {
+        return $wamid ? ['context' => ['message_id' => $wamid]] : [];
     }
 
     private function http(): PendingRequest

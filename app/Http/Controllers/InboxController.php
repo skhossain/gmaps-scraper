@@ -63,7 +63,7 @@ class InboxController extends Controller
     {
         $waId = Inbox::waId($waId);
         $conv = WaConversation::find($waId) ?? new WaConversation(['wa_id' => $waId]);
-        $q = WaChatMessage::with('user:id,username')->where('wa_id', $waId);
+        $q = WaChatMessage::with('user:id,username', 'replyTo')->where('wa_id', $waId);
         if ($after = $request->integer('after')) {
             // Polling: newer messages, plus the delivery status of recent outgoing ones (for the ticks).
             return response()->json([
@@ -143,7 +143,13 @@ class InboxController extends Controller
             'template.params' => ['array', 'max:20'],
             'template.params.*' => ['nullable', 'string', 'max:1000'],
             'template.preview' => ['nullable', 'string', 'max:4000'],
+            'reply_to' => ['nullable', 'integer'],
         ]);
+        $replyTo = null;
+        if (! empty($data['reply_to'])) { // only a message of this same chat can be quoted
+            $replyTo = WaChatMessage::where('wa_id', $waId)->whereNotNull('wa_message_id')->find($data['reply_to']);
+            abort_unless($replyTo, 422, 'The message you are replying to is no longer in this chat.');
+        }
         if (! empty($data['template'])) {
             // Templates are what Meta charges for; a text reply inside the 24-hour window is free (checked in Inbox).
             // Free inside Meta's free entry point window (a customer from an ad that we answered in time): no paid permission needed.
@@ -152,15 +158,27 @@ class InboxController extends Controller
             $m = $this->inbox->sendTemplate($request->user(), $waId, $t['name'], $t['language'], $t['params'] ?? [], $t['preview'] ?? null);
             Audit::log('wa.template', ['wa', $waId], ['template' => $t['name'], 'messageId' => $m->id]);
         } elseif ($request->hasFile('file')) {
-            $m = $this->inbox->sendFile($request->user(), $waId, $request->file('file'), $data['text'] ?? null, $request->boolean('voice'));
+            $m = $this->inbox->sendFile($request->user(), $waId, $request->file('file'), $data['text'] ?? null, $request->boolean('voice'), $replyTo);
             Audit::log('wa.send_file', ['wa', $waId], ['messageId' => $m->id, 'type' => $m->type, 'name' => mb_substr((string) $m->body, 0, 200)]);
         } else {
-            $m = $this->inbox->sendText($request->user(), $waId, trim($data['text']));
+            $m = $this->inbox->sendText($request->user(), $waId, trim($data['text']), $replyTo);
             Audit::log('wa.send', ['wa', $waId], ['messageId' => $m->id, 'text' => mb_substr($m->body, 0, 300)]);
         }
 
         $conversation = Inbox::present(WaConversation::find($waId));
         Realtime::send('inbox', 'wa.message', ['waId' => $waId, 'message' => $m, 'conversation' => $conversation]); // other agents' screens
+
+        return response()->json(['ok' => true, 'message' => $m, 'conversation' => $conversation]);
+    }
+
+    /** Sends one message again to another chat. */
+    public function forward(Request $request, WaChatMessage $message): JsonResponse
+    {
+        $waId = Inbox::waId($request->validate(['to' => ['required', 'string', 'max:20']])['to']);
+        $m = $this->inbox->forward($request->user(), $message, $waId);
+        Audit::log('wa.forward', ['wa', $waId], ['messageId' => $m->id, 'fromMessageId' => $message->id, 'from' => $message->wa_id, 'text' => mb_substr((string) $m->body, 0, 300)]);
+        $conversation = Inbox::present(WaConversation::find($waId));
+        Realtime::send('inbox', 'wa.message', ['waId' => $waId, 'message' => $m, 'conversation' => $conversation]);
 
         return response()->json(['ok' => true, 'message' => $m, 'conversation' => $conversation]);
     }
@@ -180,31 +198,9 @@ class InboxController extends Controller
     public function media(WaChatMessage $message)
     {
         abort_unless($message->media_id, 404);
-        $mime = $message->media_mime ?: 'application/octet-stream';
-        $r2 = ChatMedia::configured() && $message->media_status === 'stored' ? Storage::disk('r2') : null;
-        if ($r2 && $message->media_path && $r2->exists($message->media_path)) {
-            $body = $r2->get($message->media_path); // our own copy: works long after Meta dropped the file
-        } else {
-            ['body' => $body, 'mime' => $mime] = $this->wa->downloadMedia($message->media_id);
-            if (ChatMedia::configured() && ! $message->media_status) { // first view of a file we had not copied yet
-                try {
-                    app(ChatMedia::class)->put($message, $body, $mime);
-                } catch (\Throwable $e) {
-                    report($e);
-                }
-            }
-        }
+        ['body' => $body, 'mime' => $mime] = app(ChatMedia::class)->fetch($message);
         $inline = (bool) preg_match('#^(image|audio|video)/#', $mime);
-
-        // Phones need a real file name with an extension to save a download; the URL alone ("/media/5") gives none.
-        $ext = [
-            'application/pdf' => 'pdf', 'application/msword' => 'doc', 'text/plain' => 'txt', 'text/csv' => 'csv', 'application/zip' => 'zip',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
-            'application/vnd.ms-excel' => 'xls', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
-            'application/vnd.ms-powerpoint' => 'ppt', 'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
-        ][strtolower(trim(explode(';', $mime)[0]))] ?? null;
-        $name = trim((string) preg_replace('#[\\\\/\r\n"]+#', '_', (string) $message->body));
-        $name = ($message->type === 'document' && preg_match('/^[^.].{0,150}\.[A-Za-z0-9]{1,6}$/u', $name)) ? $name : "{$message->type}-{$message->id}".($ext ? ".{$ext}" : '');
+        $name = ChatMedia::filename($message, $mime);
 
         return response($body, 200, [
             'Content-Type' => $mime,

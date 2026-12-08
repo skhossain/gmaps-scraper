@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
+import ImageViewer from '@/components/ImageViewer.vue';
+import ForwardDialog from '@/components/ForwardDialog.vue';
 import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
 import { waNumber, fillTemplate } from '@/lib/messaging';
@@ -117,6 +119,38 @@ function newChat() {
 const windowUntil = computed(() => (conv.value?.window_open ? new Date(new Date(conv.value.last_inbound_at).getTime() + 86400000) : null));
 const TICKS = { sent: '✓', delivered: '✓✓', read: '✓✓', failed: '!' };
 const isMedia = (m) => !!m.media_id;
+const photo = ref(null); // URL of the photo open in the viewer
+
+/* ---------- reply, copy, forward ---------- */
+const replying = ref(null);   // the message the next one quotes
+const forwarding = ref(null); // the message being forwarded
+const copiedId = ref(null);
+watch(current, () => { replying.value = null; forwarding.value = null; });
+const FORWARDABLE = ['text', 'template', 'button', 'interactive'];
+const canForward = (m) => can('inbox.send') && (isMedia(m) || (FORWARDABLE.includes(m.type) && !!m.body));
+const canReply = (m) => can('inbox.send') && !!conv.value?.window_open && !!m.wa_message_id && m.status !== 'failed';
+const snippet = (m) => m.body || { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', document: '📄 Document', sticker: 'Sticker' }[m.type] || `[${m.type}]`;
+const authorOf = (m) => (m.direction === 'out' ? 'You' : titleOf(conv.value));
+function startReply(m) {
+    replying.value = m;
+    forceTemplate.value = false; // a template cannot quote a message
+    nextTick(() => field.value?.focus());
+}
+async function copyMessage(m) {
+    await copyText(m.body, '');
+    copiedId.value = m.id;
+    setTimeout(() => { if (copiedId.value === m.id) copiedId.value = null; }, 1500);
+}
+function showQuoted(id) {
+    const el = thread.value?.querySelector(`[data-message="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.animate([{ backgroundColor: 'rgb(16 185 129 / 0.25)' }, { backgroundColor: 'transparent' }], 1500);
+}
+function onForwarded(d) {
+    if (d.message.wa_id === current.value) { conv.value = d.conversation; appendMessage(d.message); }
+    loadList();
+}
 
 /* ---------- sending ---------- */
 const text = ref('');
@@ -232,17 +266,20 @@ async function sendText() {
     sending.value = true;
     sendError.value = '';
     try {
-        let payload = { text: body };
+        const quoted = replying.value?.id;
+        let payload = { text: body, reply_to: quoted };
         if (file.value) {
             payload = new FormData();
             payload.append('file', file.value);
             if (body) payload.append('text', body);
             if (isVoice.value) payload.append('voice', '1');
+            if (quoted) payload.append('reply_to', quoted);
         }
         const d = await api('POST', `/api/inbox/${current.value}/messages`, payload);
         text.value = '';
         file.value = null;
         isVoice.value = false;
+        replying.value = null;
         conv.value = d.conversation;
         appendMessage(d.message);
         loadList();
@@ -420,7 +457,16 @@ function onStatus(d) {
     messages.value = messages.value.map((m) => (m.id === d.id ? { ...m, status: d.status, error: d.error } : m));
 }
 const onVisible = () => { if (!document.hidden) { loadList(); refreshThread(); } };
+// The Android app's back button asks the page first: an open chat returns to the chat list.
+// An open photo is closed by the app's ordinary "go back", so it is left to that.
+const appBack = () => {
+    if (forwarding.value) { forwarding.value = null; return true; }
+    if (photo.value || !viewing.value) return false;
+    back();
+    return true;
+};
 onMounted(() => {
+    window.__crmBack = appBack;
     loadList();
     api('GET', '/api/projects').then((d) => { projects.value = d.projects.filter((p) => p.active); categories.value = d.categories; sources.value = d.sources || {}; }).catch(() => {});
     api('GET', '/api/templates').then((d) => { quick.templates = d.templates; Object.assign(quick.settings, d.settings || {}); }).catch(() => {});
@@ -430,6 +476,7 @@ onMounted(() => {
     document.addEventListener('visibilitychange', onVisible);
 });
 onBeforeUnmount(() => {
+    delete window.__crmBack;
     clearInterval(listTimer);
     offs.forEach((off) => off());
     document.removeEventListener('visibilitychange', onVisible);
@@ -609,22 +656,35 @@ async function setCalling(enabled) {
                     <div ref="thread" class="min-h-0 flex-1 overflow-y-auto bg-[#efeae2] px-3 py-3">
                         <div v-if="hasOlder" class="mb-2 text-center"><button class="rounded-full bg-white/80 px-3 py-1 text-xs font-medium text-slate-600 shadow" @click="loadOlder">Load older messages</button></div>
                         <ul class="space-y-1.5">
-                            <li v-for="m in messages" :key="m.id" :class="m.direction === 'system' ? 'text-center' : m.direction === 'out' ? 'flex justify-end' : 'flex justify-start'">
+                            <li v-for="m in messages" :key="m.id" :data-message="m.id" class="rounded-lg" :class="m.direction === 'system' ? 'text-center' : m.direction === 'out' ? 'flex justify-end' : 'flex justify-start'">
                                 <span v-if="m.direction === 'system'" class="inline-block rounded-full bg-white/80 px-3 py-1 text-xs text-slate-600 shadow-sm">{{ m.body }} · {{ formatTime(m.created_at, { timeStyle: 'short' }) }}</span>
                                 <div v-else class="max-w-[85%] min-w-0 rounded-xl px-3 py-1.5 text-sm shadow-sm" :class="m.direction === 'out' ? 'bg-[#d9fdd3]' : 'bg-white'">
                                     <p v-if="m.type === 'template'" class="text-[10px] font-semibold text-emerald-700 uppercase">Template</p>
+                                    <p v-if="m.forwarded" class="text-[11px] text-slate-500 italic">↪ Forwarded</p>
+                                    <button v-if="m.reply_to" type="button" class="mb-1 block w-full rounded-md border-l-4 border-emerald-600 bg-black/5 px-2 py-1 text-left text-xs" title="Show this message" @click="showQuoted(m.reply_to.id)">
+                                        <span class="block font-semibold text-emerald-700">{{ authorOf(m.reply_to) }}</span>
+                                        <span class="line-clamp-2 [overflow-wrap:anywhere] text-slate-600">{{ snippet(m.reply_to) }}</span>
+                                    </button>
                                     <template v-if="isMedia(m)">
-                                        <a v-if="m.type === 'image' || m.type === 'sticker'" :href="`/api/inbox/media/${m.id}`" target="_blank" rel="noopener"><img :src="`/api/inbox/media/${m.id}`" loading="lazy" alt="" class="mb-1 max-h-64 rounded-lg" :class="{ 'w-32': m.type === 'sticker' }" /></a>
+                                        <button v-if="m.type === 'image' || m.type === 'sticker'" type="button" class="block cursor-zoom-in" title="View photo" @click="photo = `/api/inbox/media/${m.id}`"><img :src="`/api/inbox/media/${m.id}`" loading="lazy" alt="" class="mb-1 max-h-64 rounded-lg" :class="{ 'w-32': m.type === 'sticker' }" /></button>
                                         <audio v-else-if="m.type === 'audio'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 w-60 max-w-full"></audio>
                                         <video v-else-if="m.type === 'video'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 max-h-64 rounded-lg"></video>
                                         <a v-else :href="`/api/inbox/media/${m.id}`" class="mb-1 inline-block rounded bg-slate-100 px-2 py-1 text-xs font-medium text-brand-700 underline">Download {{ m.type }}</a>
                                     </template>
                                     <p v-if="m.body" class="[overflow-wrap:anywhere] whitespace-pre-wrap" :class="{ 'font-semibold': m.type === 'call_permission_reply' }">{{ m.body }}</p>
-                                    <p class="mt-0.5 text-right text-[11px] text-slate-500">
-                                        <button v-if="can('inbox.delete')" class="mr-1 text-slate-400 hover:text-red-600" title="Delete from this CRM inbox (the customer keeps it)" @click="deleteMessage(m)">🗑</button>
-                                        <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatTime(m.created_at, { timeStyle: 'short' }) }}
-                                        <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
-                                    </p>
+                                    <!-- Delete sits at the far end, away from Copy, so it is not tapped by mistake. -->
+                                    <div class="mt-1 flex flex-wrap items-center justify-end gap-x-3 text-[11px] text-slate-500">
+                                        <span class="mr-auto flex items-center gap-1">
+                                            <button v-if="canReply(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Reply to this message" @click="startReply(m)">↩ Reply</button>
+                                            <button v-if="m.body" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Copy the text" @click="copyMessage(m)">{{ copiedId === m.id ? '✓ Copied' : '⧉ Copy' }}</button>
+                                            <button v-if="canForward(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Forward to another chat" @click="forwarding = m">↪ Forward</button>
+                                        </span>
+                                        <span>
+                                            <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatTime(m.created_at, { timeStyle: 'short' }) }}
+                                            <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
+                                        </span>
+                                        <button v-if="can('inbox.delete')" type="button" class="rounded px-1.5 py-1 text-slate-400 hover:text-red-600" title="Delete from this CRM inbox (the customer keeps it)" @click="deleteMessage(m)">🗑</button>
+                                    </div>
                                     <p v-if="m.status === 'failed' && m.error" class="text-[11px] text-red-600">{{ m.error }}</p>
                                 </div>
                             </li>
@@ -632,6 +692,13 @@ async function setCalling(enabled) {
                     </div>
                     <div v-if="can('inbox.send')" class="border-t border-slate-100 p-2">
                         <div v-if="!useTemplate">
+                            <div v-if="replying" class="mb-2 flex items-center gap-2 rounded-lg border-l-4 border-emerald-600 bg-slate-100 px-3 py-1.5 text-sm">
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-xs font-semibold text-emerald-700">Replying to {{ authorOf(replying) }}</p>
+                                    <p class="truncate text-slate-600">{{ snippet(replying) }}</p>
+                                </div>
+                                <button type="button" class="px-2 text-lg text-slate-500 hover:text-red-600" title="Cancel the reply" @click="replying = null">&times;</button>
+                            </div>
                             <div v-if="file" class="mb-2 flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm">
                                 <span>{{ { image: '🖼', video: '🎬', audio: '🎵', document: '📄' }[kindOf(file)] }}</span>
                                 <audio v-if="voiceUrl" :src="voiceUrl" controls class="h-8 min-w-0 flex-1"></audio>
@@ -711,5 +778,7 @@ async function setCalling(enabled) {
                 </template>
             </section>
         </div>
+        <ImageViewer v-if="photo" :src="photo" @close="photo = null" />
+        <ForwardDialog v-if="forwarding" :message="forwarding" @close="forwarding = null" @sent="onForwarded" />
     </AppLayout>
 </template>

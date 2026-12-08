@@ -1,3 +1,4 @@
+import '@/lib/backClose'; // must stay before Inertia (see the file)
 import '../css/app.css';
 import { createApp, h } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';

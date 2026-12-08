@@ -22,6 +22,8 @@ class Inbox
 {
     private const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
 
+    private const TEXT_TYPES = ['text', 'template', 'button', 'interactive'];
+
     public function __construct(private WhatsAppClient $client) {}
 
     /** Any phone format -> WhatsApp id. Bangladeshi 01XXXXXXXXX becomes 8801XXXXXXXXX. */
@@ -97,7 +99,7 @@ class Inbox
                 $this->openEntryWindow($m->wa_id);
             }
 
-            return $m->load('user:id,username');
+            return $m->load('user:id,username', 'replyTo');
         });
     }
 
@@ -145,6 +147,9 @@ class Inbox
             'wa_id' => $waId, 'direction' => 'in', 'type' => $reply ? 'call_permission_reply' : $type,
             'body' => mb_substr(self::describe($msg), 0, 4000), 'media_id' => $media['id'] ?? null, 'media_mime' => $media['mime_type'] ?? null,
             'wa_message_id' => $msg['id'], 'status' => 'received',
+            // "context": the customer replied to a message of this chat, or forwarded one to us.
+            'reply_to_id' => isset($msg['context']['id']) ? WaChatMessage::where('wa_id', $waId)->where('wa_message_id', $msg['context']['id'])->value('id') : null,
+            'forwarded' => ! empty($msg['context']['forwarded']) || ! empty($msg['context']['frequently_forwarded']),
             'created_at' => isset($msg['timestamp']) ? Carbon::createFromTimestamp((int) $msg['timestamp']) : now(),
         ]);
 
@@ -206,15 +211,15 @@ class Inbox
 
     /* ---------- outgoing (agents) ---------- */
 
-    public function sendText(User $user, string $waId, string $text): WaChatMessage
+    public function sendText(User $user, string $waId, string $text, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
         if (! $conv->windowOpen()) {
             throw new WhatsAppException('The 24-hour window is closed: the customer has not written in the last 24 hours. Send an approved template instead.');
         }
-        $wamid = $this->client->sendText($waId, $text);
+        $wamid = $this->client->sendText($waId, $text, $replyTo?->wa_message_id);
 
-        return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => 'text', 'body' => $text, 'wa_message_id' => $wamid,
+        return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => 'text', 'body' => $text, 'wa_message_id' => $wamid, 'reply_to_id' => $replyTo?->id,
             'status' => 'sent', 'user_id' => $user->id, 'crm_message_id' => $this->logToCrm($conv, $text, $user, $wamid)]);
     }
 
@@ -222,7 +227,7 @@ class Inbox
     private const SEND_LIMITS = ['image' => 5, 'video' => 16, 'audio' => 16, 'document' => 16];
 
     /** Sends a photo, video, voice/audio file or document (with an optional caption) inside the free 24-hour window. */
-    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption, bool $voice = false): WaChatMessage
+    public function sendFile(User $user, string $waId, \Illuminate\Http\UploadedFile $file, ?string $caption, bool $voice = false, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
         if (! $conv->windowOpen()) {
@@ -254,12 +259,56 @@ class Inbox
         } finally {
             $temp && @unlink($temp);
         }
-        $wamid = $this->client->sendMedia($waId, $type, $mediaId, $caption, $name);
+        $wamid = $this->client->sendMedia($waId, $type, $mediaId, $caption, $name, $replyTo?->wa_message_id);
         $body = $caption ?: ($type === 'document' ? $name : null);
 
         $message = $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => $type, 'body' => $body, 'media_id' => $mediaId, 'media_mime' => $mime,
-            'wa_message_id' => $wamid, 'status' => 'sent', 'user_id' => $user->id,
+            'wa_message_id' => $wamid, 'status' => 'sent', 'user_id' => $user->id, 'reply_to_id' => $replyTo?->id,
             'crm_message_id' => $this->logToCrm($conv, '['.$type.'] '.($body ?? ''), $user, $wamid)]);
+        ChatMedia::queue($message);
+
+        return $message;
+    }
+
+    /**
+     * Sends a message of one chat to another customer. The Cloud API has no "forward", so the text or the file is sent
+     * again as our own message, inside the receiving customer's free 24-hour window.
+     */
+    public function forward(User $user, WaChatMessage $source, string $waId): WaChatMessage
+    {
+        $conv = $this->conversation($waId);
+        if (! $conv->windowOpen()) {
+            throw new WhatsAppException('The 24-hour window of that chat is closed: you can only forward to a customer who has written in the last 24 hours.');
+        }
+        $body = (string) $source->body;
+
+        if (! $source->media_id) {
+            if (! in_array($source->type, self::TEXT_TYPES, true) || $body === '') {
+                throw new WhatsAppException('This kind of message cannot be forwarded.');
+            }
+            $type = 'text';
+            $mediaId = $mime = null;
+            $wamid = $this->client->sendText($waId, $body);
+        } else {
+            $type = $source->type;
+            ['body' => $bytes, 'mime' => $mime] = app(ChatMedia::class)->fetch($source);
+            $mime = strtolower(trim(explode(';', $mime)[0]));
+            $name = ChatMedia::filename($source, $mime);
+            $body = $type === 'document' && $body === $name ? '' : $body; // the body of a document without a caption is its file name
+            $temp = tempnam(sys_get_temp_dir(), 'forward');
+            try {
+                file_put_contents($temp, $bytes);
+                $mediaId = $this->client->uploadMedia($temp, $mime, $name);
+            } finally {
+                @unlink($temp);
+            }
+            $wamid = $this->client->sendMedia($waId, $type, $mediaId, $body, $name);
+            $body = $body !== '' ? $body : ($type === 'document' ? $name : null);
+        }
+
+        $message = $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => $type, 'body' => $body, 'media_id' => $mediaId, 'media_mime' => $mime,
+            'wa_message_id' => $wamid, 'status' => 'sent', 'user_id' => $user->id, 'forwarded' => true,
+            'crm_message_id' => $this->logToCrm($conv, $type === 'text' ? $body : '['.$type.'] '.($body ?? ''), $user, $wamid)]);
         ChatMedia::queue($message);
 
         return $message;

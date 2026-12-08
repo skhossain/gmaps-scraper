@@ -65,6 +65,56 @@ class WhatsAppTest extends TestCase
             'messages' => [['from' => $from, 'id' => $id, 'timestamp' => (string) ($ts ?? time()), 'type' => 'text', 'text' => ['body' => $text]]]];
     }
 
+    /* ---------- reply and forward ---------- */
+
+    public function test_replying_quotes_a_message_of_the_same_chat(): void
+    {
+        Http::fake(['graph.facebook.com/*/PNID/messages' => Http::sequence()
+            ->push(['messages' => [['id' => 'wamid.R1']]])]);
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'price?'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.other', 'hello'));
+        $agent = $this->user(['inbox.view', 'inbox.send']);
+        $asked = WaChatMessage::where('wa_message_id', 'wamid.in1')->first();
+        $other = WaChatMessage::where('wa_message_id', 'wamid.other')->first();
+
+        $this->actingAs($agent)->postJson('/api/inbox/8801712345678/messages', ['text' => 'no', 'reply_to' => $other->id])->assertStatus(422);
+        $this->actingAs($agent)->postJson('/api/inbox/8801712345678/messages', ['text' => '500 tk', 'reply_to' => $asked->id])
+            ->assertOk()->assertJsonPath('message.reply_to.body', 'price?');
+        Http::assertSent(fn (HttpRequest $r) => $r['context']['message_id'] === 'wamid.in1' && $r['text']['body'] === '500 tk');
+        Http::assertSentCount(1);
+
+        // The customer's own reply is linked to what they quoted.
+        $value = $this->incoming('8801712345678', 'wamid.in2', 'ok');
+        $value['messages'][0]['context'] = ['id' => 'wamid.R1'];
+        $this->webhook($value);
+        $this->assertSame('500 tk', WaChatMessage::where('wa_message_id', 'wamid.in2')->first()->replyTo->body);
+    }
+
+    public function test_forwarding_sends_the_text_or_file_again_to_a_chat_with_an_open_window(): void
+    {
+        Http::fake([
+            'graph.facebook.com/*/PNID/media' => Http::response(['id' => 'MEDIA2']),
+            'graph.facebook.com/*/PNID/messages' => Http::sequence()->push(['messages' => [['id' => 'wamid.W1']]])->push(['messages' => [['id' => 'wamid.W2']]]),
+            'graph.facebook.com/*/MEDIA1' => Http::response(['url' => 'https://files.test/1', 'mime_type' => 'image/jpeg']),
+            'files.test/*' => Http::response('JPEG'),
+        ]);
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'our address'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.in2', 'hi'));
+        $this->webhook(['messages' => [['from' => '8801712345678', 'id' => 'wamid.in3', 'timestamp' => (string) time(), 'type' => 'image', 'image' => ['id' => 'MEDIA1', 'mime_type' => 'image/jpeg', 'caption' => 'poster']]]]);
+        $text = WaChatMessage::where('wa_message_id', 'wamid.in1')->first();
+        $image = WaChatMessage::where('wa_message_id', 'wamid.in3')->first();
+
+        $this->actingAs($this->user(['inbox.view']))->postJson("/api/inbox/messages/{$text->id}/forward", ['to' => '8801811111111'])->assertForbidden();
+        $agent = $this->user(['inbox.view', 'inbox.send']);
+        $this->actingAs($agent)->postJson("/api/inbox/messages/{$text->id}/forward", ['to' => '8801999999999'])->assertStatus(400); // never wrote to us
+
+        $this->actingAs($agent)->postJson("/api/inbox/messages/{$text->id}/forward", ['to' => '8801811111111'])
+            ->assertOk()->assertJsonPath('message.body', 'our address')->assertJsonPath('message.forwarded', true)->assertJsonPath('message.wa_id', '8801811111111');
+        $this->actingAs($agent)->postJson("/api/inbox/messages/{$image->id}/forward", ['to' => '8801811111111'])
+            ->assertOk()->assertJsonPath('message.type', 'image')->assertJsonPath('message.media_id', 'MEDIA2')->assertJsonPath('message.body', 'poster');
+        Http::assertSent(fn (HttpRequest $r) => str_ends_with($r->url(), '/messages') && $r['type'] === 'image' && $r['image']['id'] === 'MEDIA2' && $r['image']['caption'] === 'poster');
+    }
+
     /* ---------- files and deleting ---------- */
 
     public function test_agent_sends_a_file_and_it_is_deleted_from_the_crm_only_with_permission(): void
