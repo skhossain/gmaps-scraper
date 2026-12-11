@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use Aws\Exception\AwsException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -15,7 +16,7 @@ use Symfony\Component\Process\Process;
  *   <R2_PREFIX>backups/2026-11-30T16-05-00-Dhaka.dump   (Asia/Dhaka time; older ones are named in UTC: ...T10-05-00Z.dump)
  * A Dhaka name is never earlier than the UTC name of the same moment, so the names still sort oldest to newest.
  * Old ones are pruned: only the newest `keep_recent` (default 2) stay; `keep_days` > 0 also keeps one per day.
- * Status is kept in the settings table so the admin page can show it.
+ * Status (including why old ones could not be deleted) is kept in the settings table so the admin page can show it.
  */
 class Backup
 {
@@ -50,7 +51,7 @@ class Backup
         $counter = $this->changeCounter();
         $recent = isset($last['at']) && now()->diffInHours($last['at'], true) < config('backup.force_every_hours');
         if (! $force && $recent && ($last['counter'] ?? null) === $counter) {
-            rescue(fn () => $this->prune(), report: true); // old backups go even when no new one is needed
+            $this->pruneAndRecord(); // old backups go even when no new one is needed
 
             return null;
         }
@@ -67,7 +68,7 @@ class Backup
             $size = filesize($file);
             Setting::put('backup:last', json_encode(['at' => now()->toIso8601String(), 'key' => $key, 'size' => $size, 'counter' => $counter]));
             Setting::put('backup:error', '');
-            rescue(fn () => $this->prune(), report: true);
+            $this->pruneAndRecord();
 
             return ['key' => $key, 'size' => $size];
         } catch (\Throwable $e) {
@@ -106,6 +107,24 @@ class Backup
         return count($delete);
     }
 
+    /**
+     * Prunes without failing the backup itself. A failure is logged and kept in `backup:prune-error`, so the settings page
+     * shows why old backups stay (e.g. an R2 token without delete permission or a bucket lock rule); a success clears it.
+     */
+    private function pruneAndRecord(): void
+    {
+        try {
+            $this->prune();
+            Setting::put('backup:prune-error', '');
+        } catch (\Throwable $e) {
+            report($e);
+            $cause = $e->getPrevious();
+            $detail = $cause instanceof AwsException ? $cause->getAwsErrorCode().': '.$cause->getAwsErrorMessage() : $cause?->getMessage();
+            $message = trim($e->getMessage().' '.$detail);
+            Setting::put('backup:prune-error', json_encode(['at' => now()->toIso8601String(), 'message' => mb_substr($message, 0, 500)]));
+        }
+    }
+
     /** Downloads a backup and restores it over the current database (everything in it is replaced). */
     public function restore(string $key): void
     {
@@ -131,6 +150,7 @@ class Backup
             'configured' => $this->configured(),
             'last' => json_decode(Setting::get('backup:last', 'null'), true),
             'error' => json_decode(Setting::get('backup:error', '') ?: 'null', true),
+            'pruneError' => json_decode(Setting::get('backup:prune-error', '') ?: 'null', true),
             'everyMinutes' => config('backup.every_minutes'),
         ];
     }

@@ -20,6 +20,7 @@ const NAV = [
     { href: '/crm', label: 'CRM', perms: ['crm.view'] },
     { href: '/inbox', label: 'Inbox', perms: ['inbox.view'], badge: 'unread' },
     { href: '/ai-alerts', label: 'AI alerts', perms: ['inbox.view'], badge: 'alerts' },
+    { href: '/ai-training', label: 'AI training', perms: ['ai.teach'] },
     { href: '/bulk', label: 'Bulk WhatsApp', perms: ['bulk.send'] },
     { href: '/templates', label: 'Templates & settings', perms: ['templates.manage', 'settings.manage'] },
     { href: '/users', label: 'Users', perms: ['users.manage'] },

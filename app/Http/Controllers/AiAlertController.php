@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\AiAlert;
+use App\Services\WhatsApp\AiReplier;
 use App\Services\WhatsApp\Inbox;
+use App\Services\WhatsApp\MeetSlots;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -22,7 +24,7 @@ class AiAlertController extends Controller
                 'name' => $a->conversation ? (Inbox::present($a->conversation)['business_name'] ?? $a->conversation->name) : null,
             ]);
 
-        return Inertia::render('AiAlerts/Index', ['alerts' => $alerts]);
+        return Inertia::render('AiAlerts/Index', ['alerts' => $alerts, 'noFreeMeetTime' => AiReplier::enabled() && ! MeetSlots::free()]);
     }
 
     public function unread(): JsonResponse

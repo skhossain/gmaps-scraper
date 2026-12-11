@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue';
+import { Link } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { api } from '@/lib/http';
 import { useAuth, formatTime } from '@/lib/auth';
@@ -10,12 +11,32 @@ const { user, can } = useAuth();
 
 const list = ref([...props.templates]);
 const s = reactive({ ...props.settings });
-const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '', fep: '', ai: '', aiKey: '' });
+const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '', fep: '', ai: '', aiKey: '', links: '', meet: '' });
 const geminiKey = ref('');
 async function saveGeminiKey(value) {
     await save({ geminiKey: value }, 'aiKey');
     geminiKey.value = '';
 }
+/* ---------- AI: demo / video links per business type, Google Meet times ---------- */
+const links = reactive(Object.fromEntries(Object.keys(props.settings.aiBusinessTypes || {}).map((t) => [t, { demo: '', video: '', ...(props.settings.aiLinks?.[t] || {}) }])));
+const newMeet = ref('');
+const meetLabel = (at) => new Date(`${at}:00+06:00`).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+async function saveMeet(slots) {
+    await save({ meetSlots: slots }, 'meet');
+}
+function addMeet() {
+    if (!newMeet.value) return;
+    saveMeet([...s.meetSlots.map((m) => ({ at: m.at })), { at: newMeet.value }]).then(() => (newMeet.value = ''));
+}
+function removeMeet(slot) {
+    if (slot.wa_id && !slot.past && !confirm(`${slot.name || '+' + slot.wa_id} booked this time. Remove it anyway? Tell the customer yourself.`)) return;
+    saveMeet(s.meetSlots.filter((m) => m !== slot).map((m) => ({ at: m.at })));
+}
+function freeMeet(slot) {
+    if (!confirm(`Free this time so the AI can offer it again? Tell ${slot.name || '+' + slot.wa_id} yourself.`)) return;
+    saveMeet(s.meetSlots.map((m) => ({ at: m.at, free: m === slot })));
+}
+
 function flash(key, text) {
     notice[key] = text;
     setTimeout(() => (notice[key] = ''), 2500);
@@ -251,6 +272,46 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     </div>
                     <p class="mt-1 text-xs text-slate-500">gemini-flash-lite-latest has the most free requests per day; gemini-flash-latest writes better answers.</p>
                 </div>
+                <div>
+                    <label class="mb-1 block text-sm font-medium">Demo and video presentation links</label>
+                    <p class="mb-2 text-xs text-slate-500">
+                        Per business type of the knowledge file. The AI sends only the link of the customer's business, exactly as saved here; change a link any time and the next answer uses it.
+                        A business without a link is sent to the AI alerts page as a demo request. Never put a login or password here.
+                    </p>
+                    <p v-if="!Object.keys(links).length" class="text-sm text-slate-500">No business types are tagged in the knowledge file.</p>
+                    <div v-for="(l, type) in links" :key="type" class="mb-2 grid gap-2 lg:grid-cols-[14rem_1fr_1fr]">
+                        <span class="text-sm"><span class="font-mono font-semibold">{{ type }}</span> <span class="text-xs text-slate-500">{{ s.aiBusinessTypes[type] }}</span></span>
+                        <input v-model="l.demo" type="url" class="input" maxlength="500" placeholder="Demo link (https://...)" />
+                        <input v-model="l.video" type="url" class="input" maxlength="500" placeholder="Video presentation link (https://...)" />
+                    </div>
+                    <div v-if="Object.keys(links).length" class="flex items-center gap-3">
+                        <button class="btn-outline" @click="save({ aiLinks: links }, 'links')">Save links</button>
+                        <span class="text-sm" :class="ok(notice.links) ? 'text-emerald-600' : 'text-red-600'">{{ notice.links }}</span>
+                    </div>
+                </div>
+                <div>
+                    <label class="mb-1 block text-sm font-medium">Google Meet times (Bangladesh time)</label>
+                    <p class="mb-2 text-xs text-slate-500">
+                        The AI offers the free times to customers who want a live presentation; each time is for one customer, and a time is no longer offered from 1 hour before it starts.
+                        When a customer picks one you get a "Meet booked" alert: send them the Meet link. With no free time left, customers who want a Meet go to the AI alerts page as demo requests.
+                    </p>
+                    <ul class="mb-2 space-y-1 text-sm">
+                        <li v-for="m in s.meetSlots" :key="m.at" class="flex flex-wrap items-center gap-2" :class="{ 'text-slate-400': m.past }">
+                            <span class="w-56">{{ meetLabel(m.at) }}</span>
+                            <span v-if="m.wa_id">booked by <Link :href="`/inbox?wa=${m.wa_id}`" class="text-brand-700 hover:underline">{{ m.name || '+' + m.wa_id }}</Link></span>
+                            <span v-else-if="m.past">expired</span>
+                            <span v-else class="text-emerald-700">free</span>
+                            <button v-if="m.wa_id && !m.past" class="text-xs text-slate-500 hover:underline" @click="freeMeet(m)">Free it</button>
+                            <button class="text-xs text-red-600 hover:underline" @click="removeMeet(m)">Remove</button>
+                        </li>
+                        <li v-if="!s.meetSlots.length" class="text-slate-500">No times set.</li>
+                    </ul>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input v-model="newMeet" type="datetime-local" class="input max-w-60" />
+                        <button class="btn-outline" :disabled="!newMeet" @click="addMeet">Add time</button>
+                        <span class="text-sm" :class="ok(notice.meet) ? 'text-emerald-600' : 'text-red-600'">{{ notice.meet }}</span>
+                    </div>
+                </div>
             </div>
             <div class="mt-5 space-y-3 border-t border-slate-100 pt-4">
                 <div><label class="mb-1 block text-sm font-medium">My company name</label><input v-model="s.company" class="input" maxlength="100" placeholder="e.g. Probal Dip Software" /></div>
@@ -286,6 +347,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     · checked every {{ backup.everyMinutes }} min, uploaded when something changed
                 </p>
                 <p v-if="backup.error" class="mt-1 text-sm text-red-600">Last error ({{ formatTime(backup.error.at) }}): {{ backup.error.message }}</p>
+                <p v-if="backup.pruneError" class="mt-1 text-sm text-red-600">Old backups could not be deleted ({{ formatTime(backup.pruneError.at) }}): {{ backup.pruneError.message }}</p>
             </template>
             <p class="mt-2 text-xs text-slate-500">Restore on the server with <code>php artisan crm:backup-restore</code> (see README).</p>
             <div class="mt-3 flex flex-wrap items-center gap-3">

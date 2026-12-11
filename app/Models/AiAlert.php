@@ -24,6 +24,7 @@ class AiAlert extends Model
     public const TYPES = [
         'DEAL_READY' => ['kind' => 'deal', 'pauses' => true],
         'DEAL_REQUEST' => ['kind' => 'deal', 'pauses' => true],
+        'MEET_BOOKED' => ['kind' => 'deal', 'pauses' => false], // raised by the app when the customer picks a Meet time
         'SUPPORT' => ['kind' => 'confused', 'pauses' => true],
         'CUSTOM_NEED' => ['kind' => 'confused', 'pauses' => true],
         'DEMO_REQUEST' => ['kind' => 'confused', 'pauses' => true],
@@ -38,11 +39,16 @@ class AiAlert extends Model
 
     const UPDATED_AT = null;
 
-    protected $fillable = ['wa_id', 'kind', 'type', 'note', 'details', 'read_at', 'read_by'];
+    protected $fillable = ['wa_id', 'kind', 'type', 'note', 'details', 'read_at', 'read_by', 'question_id'];
 
     protected function casts(): array
     {
         return ['read_at' => 'datetime', 'details' => 'array'];
+    }
+
+    public function question(): BelongsTo
+    {
+        return $this->belongsTo(AiQuestion::class, 'question_id');
     }
 
     public function conversation(): BelongsTo

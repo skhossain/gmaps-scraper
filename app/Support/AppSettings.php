@@ -3,6 +3,10 @@
 namespace App\Support;
 
 use App\Models\Setting;
+use App\Models\WaConversation;
+use App\Services\WhatsApp\Inbox;
+use App\Services\WhatsApp\KnowledgeBase;
+use App\Services\WhatsApp\MeetSlots;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 
@@ -30,8 +34,37 @@ class AppSettings
             'aiMedia' => self::aiMediaEnabled($s),
             'geminiKeyHint' => ($key = self::geminiKey($s)) ? '…'.substr($key, -4) : null, // never the key itself
             'geminiModel' => self::geminiModel($s),
-            'aiKnowledgeFound' => is_file(config('whatsapp.ai_reply.knowledge_file')),
+            'aiKnowledgeFound' => $found = is_file(config('whatsapp.ai_reply.knowledge_file')),
+            'aiBusinessTypes' => $found ? KnowledgeBase::load()->labels() : [],
+            'aiLinks' => self::aiLinks($s),
+            'meetSlots' => self::meetSlots(),
         ];
+    }
+
+    /**
+     * The demo and video presentation links per business type, for the AI to send.
+     *
+     * @return array<string, array{demo?: string, video?: string}>
+     */
+    public static function aiLinks(?array $s = null): array
+    {
+        $links = json_decode(($s ?? Setting::allValues())['aiLinks'] ?? '', true);
+
+        return is_array($links) ? $links : [];
+    }
+
+    /**
+     * The Google Meet times for the settings page, with who booked them.
+     *
+     * @return list<array{at: string, wa_id: ?string, name: ?string, past: bool}>
+     */
+    private static function meetSlots(): array
+    {
+        $slots = MeetSlots::all();
+        $names = WaConversation::whereIn('wa_id', array_filter(array_column($slots, 'wa_id')))->get()
+            ->mapWithKeys(fn (WaConversation $c) => [$c->wa_id => Inbox::present($c)['business_name'] ?? $c->name]);
+
+        return array_map(fn (array $slot) => [...$slot, 'name' => $names[$slot['wa_id']] ?? null, 'past' => MeetSlots::time($slot['at'])->isPast()], $slots);
     }
 
     /** AI replies on/off: the admin's switch, or AI_REPLY_ENABLED until it was used. */

@@ -5,13 +5,14 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import ImageViewer from '@/components/ImageViewer.vue';
 import ForwardDialog from '@/components/ForwardDialog.vue';
 import NotesDialog from '@/components/NotesDialog.vue';
+import TeachDialog from '@/components/TeachDialog.vue';
 import { api } from '@/lib/http';
 import { useAuth, formatTime, formatMessageTime } from '@/lib/auth';
 import { waNumber, fillTemplate } from '@/lib/messaging';
 import { on } from '@/lib/realtime';
 import { startCall, callState } from '@/lib/calls';
 
-const props = defineProps({ configured: Boolean, open: String, ad: String, users: { type: Array, default: () => [] } });
+const props = defineProps({ configured: Boolean, open: String, ad: String, users: { type: Array, default: () => [] }, aiTypes: { type: Object, default: () => ({}) }, categoryAiTypes: { type: Object, default: () => ({}) } });
 const { can } = useAuth();
 // Paid WhatsApp messages (templates, anything outside the free 24-hour window) need their own permission.
 const canPaid = computed(() => can('whatsapp.paid'));
@@ -159,6 +160,41 @@ const canForward = (m) => can('inbox.send') && (isMedia(m) || (FORWARDABLE.inclu
 const canReply = (m) => can('inbox.send') && !blockedNotInterested.value && !!conv.value?.can_send && !!m.wa_message_id && m.status !== 'failed';
 const snippet = (m) => m.body || { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', document: '📄 Document', sticker: 'Sticker' }[m.type] || `[${m.type}]`;
 const authorOf = (m) => (m.direction === 'out' ? 'You' : titleOf(conv.value));
+/* ---------- ⭐ teach the AI an answer ---------- */
+const teaching = ref(null);   // the example in the dialog
+const aiQuestion = ref(null); // a question the AI could not answer in this chat lately
+const teachOffer = ref(null); // our message that may answer it
+const chatTypes = () => conv.value?.ai_business || props.categoryAiTypes[conv.value?.category] || null;
+const canTeach = (m) => can('ai.teach') && m.direction === 'out' && !!m.user && !!m.body;
+/** The customer's messages right before ours: what our message answered. */
+function askedBefore(m) {
+    const i = messages.value.findIndex((x) => x.id === m.id);
+    const asked = [];
+    for (let j = i - 1; j >= 0 && messages.value[j].direction !== 'out'; j--) {
+        const x = messages.value[j];
+        if (x.direction === 'in' && (x.body || x.media_text)) asked.unshift(x.body || x.media_text);
+    }
+    return asked.join('\n');
+}
+function teachFrom(m) {
+    teaching.value = { question: askedBefore(m), answer: m.body, types: chatTypes(), wa_id: current.value };
+}
+function teachOffered() {
+    teaching.value = { question: aiQuestion.value.topic, answer: teachOffer.value.body, types: aiQuestion.value.types || chatTypes(), wa_id: current.value, question_id: aiQuestion.value.id };
+}
+function taught(example) {
+    if (teaching.value?.question_id) aiQuestion.value = null;
+    teaching.value = null;
+    teachOffer.value = null;
+}
+watch(current, async (wa) => {
+    aiQuestion.value = null;
+    teachOffer.value = null;
+    if (!wa || !can('ai.teach')) return;
+    const d = await api('GET', `/api/inbox/${wa}/ai-question`).catch(() => null);
+    if (current.value === wa) aiQuestion.value = d?.question || null;
+}, { immediate: true });
+
 function startReply(m) {
     replying.value = m;
     forceTemplate.value = false; // a template cannot quote a message
@@ -310,6 +346,7 @@ async function sendText() {
         replying.value = null;
         conv.value = d.conversation;
         appendMessage(d.message);
+        if (aiQuestion.value && d.message?.body) teachOffer.value = d.message;
         loadList();
     } catch (e) {
         sendError.value = e.message;
@@ -763,6 +800,7 @@ async function setCalling(enabled) {
                                             <button v-if="canReply(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Reply to this message" @click="startReply(m)">↩ Reply</button>
                                             <button v-if="m.body" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Copy the text" @click="copyMessage(m)">{{ copiedId === m.id ? '✓ Copied' : '⧉ Copy' }}</button>
                                             <button v-if="canForward(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Forward to another chat" @click="forwarding = m">↪ Forward</button>
+                                            <button v-if="canTeach(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-amber-600" title="Teach the AI to answer like this" @click="teachFrom(m)">⭐ Teach AI</button>
                                         </span>
                                         <span>
                                             <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template><template v-else-if="m.direction === 'out' && m.ai">AI · </template>{{ formatMessageTime(m.created_at) }}
@@ -778,6 +816,11 @@ async function setCalling(enabled) {
                     </div>
                     <p v-if="can('inbox.send') && blockedNotInterested" class="border-t border-slate-100 bg-red-50 p-3 text-center text-sm text-red-700">This customer is marked "Not interested". Only an admin or someone with permission can message or call them.</p>
                     <div v-else-if="can('inbox.send')" class="border-t border-slate-100 p-2">
+                        <div v-if="teachOffer && aiQuestion" class="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-900">
+                            <span class="min-w-0 flex-1">The AI could not answer “{{ aiQuestion.topic }}”. Teach it your answer?</span>
+                            <button type="button" class="btn-outline shrink-0" @click="teachOffered">⭐ Teach</button>
+                            <button type="button" class="px-2 text-lg text-slate-500 hover:text-red-600" title="Not now" @click="teachOffer = null">&times;</button>
+                        </div>
                         <div v-if="!useTemplate">
                             <div v-if="replying" class="mb-2 flex items-center gap-2 rounded-lg border-l-4 border-emerald-600 bg-slate-100 px-3 py-1.5 text-sm">
                                 <div class="min-w-0 flex-1">
@@ -867,6 +910,7 @@ async function setCalling(enabled) {
         </div>
         <ImageViewer v-if="photo" :src="photo" @close="photo = null" />
         <NotesDialog v-if="showNotes && conv" :wa-id="conv.wa_id" :title="titleOf(conv)" @close="showNotes = false" @changed="onNotesChanged" />
+        <TeachDialog v-if="teaching" :example="teaching" :types="aiTypes" @close="teaching = null" @saved="taught" />
         <ForwardDialog v-if="forwarding" :message="forwarding" @close="forwarding = null" @sent="onForwarded" />
     </AppLayout>
 </template>

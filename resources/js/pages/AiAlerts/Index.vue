@@ -6,21 +6,21 @@ import { api } from '@/lib/http';
 import { formatTime } from '@/lib/auth';
 import { on } from '@/lib/realtime';
 
-const props = defineProps({ alerts: Array });
+const props = defineProps({ alerts: Array, noFreeMeetTime: Boolean });
 
 const KIND = {
     deal: { label: 'Deal confirmed', cls: 'bg-emerald-100 text-emerald-800' },
     confused: { label: 'AI needs help', cls: 'bg-amber-100 text-amber-800' },
 };
 const TYPE = {
-    DEAL_READY: 'Deal ready', DEAL_REQUEST: 'Price to approve', PRICE_TOO_LOW: 'Offer too low', PRODUCT_UNCLEAR: 'Product unclear',
+    DEAL_READY: 'Deal ready', DEAL_REQUEST: 'Price to approve', MEET_BOOKED: 'Meet booked', PRICE_TOO_LOW: 'Offer too low', PRODUCT_UNCLEAR: 'Product unclear',
     FEATURE_UNKNOWN: 'Unknown feature', PRICE_NOT_SET: 'Price not set', CUSTOM_NEED: 'Custom need', DEMO_REQUEST: 'Demo request',
     SUPPORT: 'Support', NOT_INTERESTED: 'Not interested?', SECURITY: 'Security', OTHER: 'Needs a look',
 };
 const SECURITY_CLS = 'bg-red-100 text-red-800';
 const DETAIL = {
     name: 'Name', business: 'Business', branches: 'Branches', package: 'Package', features: 'Features',
-    cycle: 'Billing', last_offer: 'Our last offer', customer_offer: 'Customer offer',
+    cycle: 'Billing', last_offer: 'Our last offer', customer_offer: 'Customer offer', meet_time: 'Meet time',
 };
 const label = (a) => TYPE[a.type] || KIND[a.kind]?.label || a.type || a.kind;
 const badge = (a) => (a.type === 'SECURITY' ? SECURITY_CLS : KIND[a.kind]?.cls);
@@ -54,6 +54,10 @@ onBeforeUnmount(() => off?.());
             <button class="btn-outline" :class="{ 'bg-brand-50 text-brand-700': show === 'all' }" @click="show = 'all'">All</button>
             <button v-if="unreadCount" class="btn-outline ml-auto" @click="markAllRead">Mark all as seen</button>
         </div>
+
+        <p v-if="noFreeMeetTime" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+            No free Google Meet time is set: customers who want a Meet are sent here as demo requests. Add times under Templates &amp; settings → WhatsApp &amp; ads → AI reply.
+        </p>
 
         <section class="rounded-xl border border-slate-200 bg-white">
             <ul class="divide-y divide-slate-100">

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AiAlertController;
+use App\Http\Controllers\AiTrainingController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BackupController;
@@ -56,6 +57,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/collector/export.csv', [BusinessController::class, 'export'])->middleware('perm:businesses.export')->name('businesses.export');
         Route::get('/inbox', [InboxController::class, 'page'])->middleware('perm:inbox.view')->name('inbox');
         Route::get('/ai-alerts', [AiAlertController::class, 'index'])->middleware('perm:inbox.view')->name('ai-alerts');
+        Route::get('/ai-training', [AiTrainingController::class, 'page'])->middleware('perm:ai.teach')->name('ai-training');
         Route::get('/bulk', [BulkController::class, 'page'])->middleware('perm:bulk.send')->name('bulk');
 
         /* ---------- JSON used by the pages (same session login, CSRF-protected) ---------- */
@@ -112,6 +114,13 @@ Route::middleware('auth')->group(function () {
                 Route::get('/ai-alerts/unread', [AiAlertController::class, 'unread']);
                 Route::post('/ai-alerts/read-all', [AiAlertController::class, 'markAllRead']);
                 Route::post('/ai-alerts/{alert}/read', [AiAlertController::class, 'markRead']);
+            });
+            Route::middleware('perm:ai.teach')->group(function () {
+                Route::post('/ai-examples', [AiTrainingController::class, 'store']);
+                Route::put('/ai-examples/{example}', [AiTrainingController::class, 'update']);
+                Route::delete('/ai-examples/{example}', [AiTrainingController::class, 'destroy']);
+                Route::post('/ai-questions/{question}/resolve', [AiTrainingController::class, 'resolve']);
+                Route::get('/inbox/{waId}/ai-question', [AiTrainingController::class, 'chatQuestion'])->where('waId', '[0-9+]+');
             });
             Route::post('/inbox/messages/{message}/forward', [InboxController::class, 'forward'])->middleware(['perm:inbox.view', 'perm:inbox.send']);
             Route::delete('/inbox/messages/{message}', [InboxController::class, 'destroy'])->middleware('perm:inbox.delete');

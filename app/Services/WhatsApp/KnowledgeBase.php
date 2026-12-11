@@ -35,6 +35,27 @@ class KnowledgeBase
     }
 
     /**
+     * Each business type with the heading of a part tagged with it, for the settings page.
+     *
+     * @return array<string, string>
+     */
+    public function labels(): array
+    {
+        preg_match_all(self::BLOCK, $this->text, $m, PREG_SET_ORDER);
+        $labels = array_fill_keys($this->types(), '');
+        // A part tagged with one type names it best; a shared part ("STK MFG") only names a type with no part of its own.
+        usort($m, fn (array $x, array $y) => substr_count(trim($x[1]), ' ') <=> substr_count(trim($y[1]), ' '));
+        foreach ($m as [, $tags, $body]) {
+            $heading = preg_match('/^#{1,6}\s+(.+)$/mu', $body, $h) ? trim(preg_replace('/^[\d০-৯.]+\s*/u', '', $h[1])) : '';
+            foreach (preg_split('/\s+/', strtoupper(trim($tags))) as $type) {
+                $labels[$type] = $labels[$type] ?: $heading;
+            }
+        }
+
+        return $labels;
+    }
+
+    /**
      * The file for a customer of these business types; none known yet: only the parts every customer needs.
      *
      * @param  list<string>  $types

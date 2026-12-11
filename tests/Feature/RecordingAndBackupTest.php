@@ -10,8 +10,11 @@ use App\Models\WaCall;
 use App\Models\WaConversation;
 use App\Services\Backup;
 use App\Services\WhatsApp\Recordings;
+use Aws\Command;
+use Aws\Exception\AwsException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use League\Flysystem\UnableToDeleteFile;
 use Tests\TestCase;
 
 /** Call recordings (device -> server -> R2) and database backups. R2 is faked; pg_dump really runs. */
@@ -167,6 +170,24 @@ class RecordingAndBackupTest extends TestCase
         Storage::disk('r2')->put('crm/backups/2026-01-01T00-00-00Z.dump', 'x');
         $this->artisan('crm:backup')->expectsOutputToContain('Nothing changed')->assertSuccessful();
         $this->assertCount(2, Storage::disk('r2')->files('crm/backups'));
+    }
+
+    public function test_a_failed_prune_is_shown_and_cleared_once_old_backups_can_be_deleted(): void
+    {
+        $denied = new AwsException('Error executing "DeleteObject"', new Command('DeleteObject'), ['code' => 'AccessDenied', 'message' => 'Access Denied']);
+        $this->partialMock(Backup::class, fn ($mock) => $mock->shouldReceive('prune')->once()
+            ->andThrow(UnableToDeleteFile::atLocation('crm/backups/2026-12-11T06-00-04Z.dump', '', $denied)));
+        $this->travelTo('2026-12-11 05:00:03+00');
+
+        $this->artisan('crm:backup')->expectsOutputToContain('Old backups could not be deleted')->assertSuccessful();
+        $this->assertCount(1, Storage::disk('r2')->files('crm/backups')); // the new backup itself is still uploaded
+        $admin = User::create(['username' => 'boss', 'password' => 'Secret-123', 'role' => 'admin', 'permissions' => []]);
+        $message = $this->actingAs($admin)->getJson('/api/backup/status')->assertJsonPath('error', null)->json('pruneError.message');
+        $this->assertStringContainsString('AccessDenied: Access Denied', $message);
+
+        $this->app->forgetInstance(Backup::class);
+        $this->artisan('crm:backup')->doesntExpectOutputToContain('Old backups could not be deleted')->assertSuccessful();
+        $this->actingAs($admin)->getJson('/api/backup/status')->assertJsonPath('pruneError', null);
     }
 
     public function test_backup_status_and_button_need_settings_permission(): void

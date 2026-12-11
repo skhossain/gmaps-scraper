@@ -28,6 +28,9 @@ class BackupDatabase extends Command
 
             return self::FAILURE;
         }
+        if ($pruneError = $backup->status()['pruneError']) {
+            $this->warn('Old backups could not be deleted: '.$pruneError['message']);
+        }
         if (! $r) {
             $this->info('Nothing changed since the last backup; skipped.');
 

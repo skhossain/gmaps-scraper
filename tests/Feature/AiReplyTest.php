@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
 use App\Services\WhatsApp\AiReplier;
+use App\Services\WhatsApp\MeetSlots;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
@@ -388,5 +389,117 @@ class AiReplyTest extends TestCase
 
         Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'generativelanguage'));
         $this->assertCount(0, $this->aiMessages());
+    }
+
+    /* ---------- demo links, video presentations, Google Meet ---------- */
+
+    private const SCHOOL_KNOWLEDGE = "# General\n<!-- ai: SCH -->\n## School\nSchool details\n<!-- /ai -->\n<!-- ai: HSP -->\n## Hospital\nHospital details\n<!-- /ai -->";
+
+    /** A school customer in the window, and Gemini answering with these fields. */
+    private function schoolChat(array $answer, ?\Closure $duringAnswer = null): void
+    {
+        file_put_contents(config('whatsapp.ai_reply.knowledge_file'), self::SCHOOL_KNOWLEDGE);
+        WaConversation::create(['wa_id' => self::CUSTOMER, 'category' => 'school', 'source' => 'ad']);
+        $body = ['candidates' => [['content' => ['parts' => [['text' => json_encode(['reply' => 'Ji', 'alert' => 'none', 'business_types' => ['SCH'], ...$answer])]]]]]];
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => function () use ($body, $duringAnswer) {
+                $duringAnswer?->__invoke();
+
+                return Http::response($body);
+            },
+            'graph.facebook.com/*' => fn () => Http::response(['messages' => [['id' => 'wamid.AI'.uniqid()]]]),
+        ]);
+    }
+
+    private function geminiRequest(): HttpRequest
+    {
+        return Http::recorded(fn (HttpRequest $r) => str_contains($r->url(), 'generativelanguage'))->last()[0];
+    }
+
+    /** A time in Bangladesh, as the settings page sends it. */
+    private function dhaka(string $relative): string
+    {
+        return now(config('app.display_timezone'))->modify($relative)->format('Y-m-d\TH:i');
+    }
+
+    public function test_the_ai_gets_only_the_demo_and_video_links_of_the_customers_business(): void
+    {
+        Setting::put('aiLinks', json_encode(['SCH' => ['demo' => 'https://demo.example/school', 'video' => 'https://youtu.be/school'], 'HSP' => ['demo' => 'https://demo.example/hospital']]));
+        $this->schoolChat([]);
+
+        $this->customerWrites('wamid.in1', 'Demo dekhte chai');
+
+        $system = $this->geminiRequest()['system_instruction']['parts'][0]['text'];
+        $this->assertStringContainsString('- SCH demo link: https://demo.example/school', $system);
+        $this->assertStringContainsString('- SCH video presentation: https://youtu.be/school', $system);
+        $this->assertStringNotContainsString('demo.example/hospital', $system);
+        $this->assertStringContainsString("Free Google Meet times (Bangladesh time; \"meet_time_chosen\" value = time):\n- none", $system);
+        $this->assertArrayNotHasKey('meet_time_chosen', $this->geminiRequest()['generationConfig']['responseSchema']['properties']);
+        $this->assertSame(0, AiAlert::count());
+    }
+
+    public function test_a_customer_picks_a_free_meet_time_and_the_team_is_told_to_send_the_link(): void
+    {
+        [$free, $past, $taken, $soon] = [$this->dhaka('+2 days 16:00'), $this->dhaka('-1 day 16:00'), $this->dhaka('+3 days 11:00'), $this->dhaka('+20 minutes')];
+        Setting::put('meetSlots', json_encode([['at' => $free], ['at' => $past], ['at' => $taken, 'wa_id' => '8801999999999'], ['at' => $soon]]));
+        $this->schoolChat(['reply' => 'Booked! Amader team Meet link pathabe.', 'meet_time_chosen' => $free, 'lead_status' => 'most_interested']);
+
+        $this->customerWrites('wamid.in1', 'Porshu bikal 4 tay hobe');
+
+        $request = $this->geminiRequest();
+        $this->assertSame(['none', $free], $request['generationConfig']['responseSchema']['properties']['meet_time_chosen']['enum']); // not the past, taken or too-soon ones
+        $this->assertStringContainsString("- {$free} = ".MeetSlots::label($free), $request['system_instruction']['parts'][0]['text']);
+        $this->assertSame(self::CUSTOMER, collect(MeetSlots::all())->firstWhere('at', $free)['wa_id']);
+        $alert = AiAlert::sole();
+        $this->assertSame(['MEET_BOOKED', 'deal'], [$alert->type, $alert->kind]);
+        $this->assertSame(['meet_time' => MeetSlots::label($free)], $alert->details);
+        $this->assertNull(WaConversation::find(self::CUSTOMER)->ai_paused_until); // the AI keeps talking
+
+        // Next time the AI knows the booking, and the time is no longer offered.
+        $this->customerWrites('wamid.in2', 'Thanks');
+        $system = $this->geminiRequest()['system_instruction']['parts'][0]['text'];
+        $this->assertStringContainsString('This customer already booked a Google Meet: '.MeetSlots::label($free), $system);
+        $this->assertArrayNotHasKey('meet_time_chosen', $this->geminiRequest()['generationConfig']['responseSchema']['properties']);
+    }
+
+    public function test_a_meet_time_taken_meanwhile_becomes_a_demo_request(): void
+    {
+        $at = $this->dhaka('+2 days 16:00');
+        Setting::put('meetSlots', json_encode([['at' => $at]]));
+        $this->schoolChat(['meet_time_chosen' => $at], fn () => MeetSlots::book($at, '8801999999999'));
+
+        $this->customerWrites('wamid.in1', '4 tay');
+
+        $this->assertSame('8801999999999', MeetSlots::all()[0]['wa_id']);
+        $this->assertSame('DEMO_REQUEST', AiAlert::sole()->type);
+        $this->assertSame(['meet_time' => MeetSlots::label($at)], AiAlert::sole()->details);
+    }
+
+    public function test_an_admin_sets_links_and_meet_times_and_bookings_survive_a_save(): void
+    {
+        file_put_contents(config('whatsapp.ai_reply.knowledge_file'), self::SCHOOL_KNOWLEDGE);
+        $admin = User::create(['username' => 'boss', 'password' => 'Secret-123', 'role' => 'admin', 'permissions' => [], 'must_change_password' => false]);
+        $agent = User::create(['username' => 'agent', 'password' => 'Secret-123', 'role' => 'user', 'permissions' => ['templates.manage', 'inbox.view'], 'must_change_password' => false]);
+        [$a, $b] = [$this->dhaka('+1 day 10:00'), $this->dhaka('+1 day 15:00')];
+
+        $this->actingAs($agent)->putJson('/api/settings', ['meetSlots' => [['at' => $a]]])->assertForbidden();
+        $this->actingAs($agent)->get('/ai-alerts')->assertInertia(fn ($page) => $page->where('noFreeMeetTime', true));
+        $this->actingAs($admin)->putJson('/api/settings', ['aiLinks' => ['SCH' => ['demo' => 'javascript:alert(1)']]])->assertUnprocessable();
+
+        $this->actingAs($admin)->putJson('/api/settings', [
+            'aiLinks' => ['SCH' => ['demo' => 'https://demo.example/school', 'video' => null], 'HSP' => ['demo' => null, 'video' => null]],
+            'meetSlots' => [['at' => $b], ['at' => $a]],
+        ])->assertOk()
+            ->assertJsonPath('settings.aiBusinessTypes', ['SCH' => 'School', 'HSP' => 'Hospital'])
+            ->assertJsonPath('settings.aiLinks', ['SCH' => ['demo' => 'https://demo.example/school']])
+            ->assertJsonPath('settings.meetSlots.0.at', $a);
+        $this->actingAs($agent)->get('/ai-alerts')->assertInertia(fn ($page) => $page->where('noFreeMeetTime', false));
+
+        // A customer books $a while the page is open; saving the page keeps that booking unless the admin frees it.
+        MeetSlots::book($a, self::CUSTOMER);
+        $this->actingAs($admin)->putJson('/api/settings', ['meetSlots' => [['at' => $a], ['at' => $b]]])->assertOk()
+            ->assertJsonPath('settings.meetSlots.0.wa_id', self::CUSTOMER);
+        $this->actingAs($admin)->putJson('/api/settings', ['meetSlots' => [['at' => $a, 'free' => true], ['at' => $b]]])->assertOk()
+            ->assertJsonPath('settings.meetSlots.0.wa_id', null);
     }
 }

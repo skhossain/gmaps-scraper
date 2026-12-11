@@ -20,6 +20,7 @@ return [
         'inbox.tag' => ['group' => 'WhatsApp messages', 'label' => 'Set or change a chat\'s status, project, business type and source'],
         'inbox.not_interested' => ['group' => 'WhatsApp messages', 'label' => 'Message or call customers marked "Not interested" (chat, files, templates, forwards, bulk, calls)'],
         'inbox.delete' => ['group' => 'WhatsApp messages', 'label' => 'Delete messages from the CRM inbox (the customer still keeps them on WhatsApp)'],
+        'ai.teach' => ['group' => 'WhatsApp messages', 'label' => 'Teach the AI reply: save answers as examples, answer the questions it could not'],
         'whatsapp.paid' => ['group' => 'WhatsApp messages', 'label' => 'Send paid messages: templates, outside the 24-hour window', 'paid' => true],
         'bulk.send' => ['group' => 'WhatsApp messages', 'label' => 'Bulk WhatsApp sending + submit templates to Meta (also needs "paid messages")', 'paid' => true],
         // WhatsApp calls: a customer calling us is free; us calling a customer is charged per minute by Meta.

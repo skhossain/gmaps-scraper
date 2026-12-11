@@ -80,7 +80,7 @@ class Inbox
             'wa_id' => $c->wa_id, 'name' => $c->name, 'business_id' => $c->business_id, 'business_name' => $c->business?->name,
             'last_message_at' => $c->last_message_at, 'last_preview' => $c->last_preview, 'last_inbound_at' => $c->last_inbound_at,
             'unread' => $c->unread, 'lead_status' => $c->lead_status, 'notes_count' => (int) $c->notes_count, 'window_open' => $c->windowOpen(), 'can_send' => $c->canSendFreeForm(), 'call_permission' => $c->call_permission,
-            'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ad_headline' => $c->adSource?->headline,
+            'project_id' => $c->project_id, 'project_name' => $c->project?->name, 'category' => $c->category, 'source' => $c->source, 'tag_manual' => (bool) $c->tag_manual, 'ai_business' => $c->ai_business, 'ad_headline' => $c->adSource?->headline,
             'meta_pricing' => $c->meta_pricing, 'entry_denied' => $c->entry_denied_at !== null && $c->entry_denied_at->gte($c->ad_entry_at),
             'entry_window_open' => $c->entryWindowOpen(), 'entry_window_until' => $c->entryWindowOpen() ? $c->entry_window_until : null,
         ];

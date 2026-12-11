@@ -23,6 +23,9 @@ return [
         'history' => 20,               // how many latest messages of the chat Gemini reads
         'agent_pause_minutes' => 60,   // the AI stays quiet this long after an agent wrote in the chat
         'media_max_mb' => 15,          // voice notes / photos / PDFs sent to Gemini in one answer, at most this much in all
+        'examples' => 20,              // the team's chosen answers (AI training) sent with one answer, newest first
+        'open_questions' => 30,        // unanswered questions listed, so the same question is counted as one
+        'meet_notice_minutes' => 60,   // a Google Meet time is offered to customers only until this long before it starts
     ],
 
     'bulk' => [

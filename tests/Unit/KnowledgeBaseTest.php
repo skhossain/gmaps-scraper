@@ -28,6 +28,7 @@ class KnowledgeBaseTest extends TestCase
     public function test_it_finds_the_tagged_business_types(): void
     {
         $this->assertSame(['PHR', 'POS', 'STK'], (new KnowledgeBase(self::FILE))->types());
+        $this->assertSame(['PHR' => 'Pharmacy', 'POS' => 'Shops', 'STK' => 'Shops'], (new KnowledgeBase(self::FILE))->labels());
     }
 
     public function test_a_customer_gets_only_their_parts_and_price_rows_and_no_owner_notes(): void

@@ -8,6 +8,7 @@ use App\Models\WaConversation;
 use App\Models\WaNote;
 use App\Services\WhatsApp\ChatMedia;
 use App\Services\WhatsApp\Inbox;
+use App\Services\WhatsApp\KnowledgeBase;
 use App\Services\WhatsApp\WhatsAppClient;
 use App\Support\Audit;
 use App\Support\Realtime;
@@ -32,6 +33,9 @@ class InboxController extends Controller
             'open' => $request->query('wa') ? preg_replace('/\D/', '', (string) $request->query('wa')) : null,
             'ad' => preg_match('/^(any|unknown|\d{1,18})$/', (string) $request->query('ad')) ? (string) $request->query('ad') : '', // a link from the ad report
             'users' => User::query()->orderBy('username')->get(['id', 'username']),
+            // For ⭐ "teach the AI": the business types of the knowledge file, and the one a chat's category means.
+            'aiTypes' => $request->user()->hasPermission('ai.teach') && is_file(config('whatsapp.ai_reply.knowledge_file')) ? KnowledgeBase::load()->labels() : [],
+            'categoryAiTypes' => config('crm.category_ai_types'),
         ]);
     }
 
