@@ -34,9 +34,10 @@ class RecordingAndBackupTest extends TestCase
 
     private function makeCall(User $agent): WaCall
     {
-        WaConversation::create(['wa_id' => '8801712345678']);
+        WaConversation::create(['wa_id' => '8801712345678', 'name' => 'মোঃ রহিম/Tiles']);
 
-        return WaCall::create(['wa_call_id' => 'wacid.REC', 'direction' => 'in', 'wa_id' => '8801712345678', 'status' => 'accepted', 'user_id' => $agent->id]);
+        return WaCall::create(['wa_call_id' => 'wacid.REC', 'direction' => 'in', 'wa_id' => '8801712345678', 'status' => 'accepted', 'user_id' => $agent->id,
+            'created_at' => '2026-12-11 05:35:00+00']);
     }
 
     private function chunk(User $u, int $seq, string $bytes)
@@ -61,7 +62,7 @@ class RecordingAndBackupTest extends TestCase
         $this->actingAs($agent)->postJson('/api/calls/wacid.REC/recording/finish')->assertOk();
         $call->refresh();
         $this->assertSame(['uploaded', 'audio/webm'], [$call->recording_status, $call->recording_mime]);
-        $this->assertStringContainsString('crm/recordings/', $call->recording_path);
+        $this->assertMatchesRegularExpression('#^crm/recording/মোঃ-রহিম-Tiles_8801712345678_20261211-113500_call-'.$call->id.'\.webm$#u', $call->recording_path); // named after the customer, Dhaka time (UTC+6)
         $this->assertSame('AAAABBBB', Storage::disk('r2')->get($call->recording_path));
         Storage::disk('local')->assertMissing("recordings/{$call->id}.webm");
 
@@ -110,6 +111,19 @@ class RecordingAndBackupTest extends TestCase
         $this->actingAs($this->user(['calls.recordings'], 'manager'))->get("/api/call-recordings/{$call->id}")->assertOk();
     }
 
+    public function test_a_failed_recording_still_on_the_server_is_uploaded_by_the_sweeper(): void
+    {
+        $agent = $this->user(['calls.receive'], 'agent');
+        $call = $this->makeCall($agent);
+        $this->chunk($agent, 0, 'AAAA');
+        $call->update(['recording_status' => 'failed']); // the worker could not read the file
+
+        $this->artisan('crm:recordings')->assertSuccessful();
+        $call->refresh();
+        $this->assertSame('uploaded', $call->recording_status);
+        $this->assertSame('AAAA', Storage::disk('r2')->get($call->recording_path));
+    }
+
     public function test_abandoned_recording_is_finished_by_the_sweeper(): void
     {
         $agent = $this->user(['calls.receive'], 'agent');
@@ -130,9 +144,10 @@ class RecordingAndBackupTest extends TestCase
 
     public function test_backup_uploads_skips_when_unchanged_and_prunes(): void
     {
+        $this->travelTo('2026-12-11 05:00:03+00');
         $this->artisan('crm:backup')->assertSuccessful();
         $files = Storage::disk('r2')->files('crm/backups');
-        $this->assertCount(1, $files);
+        $this->assertSame(['crm/backups/2026-12-11T11-00-03-Dhaka.dump'], $files); // named in Dhaka time (UTC+6)
         $this->assertSame('PGDMP', substr(Storage::disk('r2')->get($files[0]), 0, 5)); // a real pg_dump custom-format file
 
         $this->artisan('crm:backup')->expectsOutputToContain('Nothing changed')->assertSuccessful();

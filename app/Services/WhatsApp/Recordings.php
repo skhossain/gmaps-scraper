@@ -64,7 +64,25 @@ class Recordings
         UploadRecording::dispatch($call->id);
     }
 
+    /**
+     * Where a recording goes in R2: one "recording" folder, the file named after the customer, e.g.
+     *   crm/recording/Rahim-Tiles_8801712345678_20261211-113500_call-42.webm   (time in Asia/Dhaka)
+     * The key is saved on the call before the upload, so a later rename of the customer does not lose the file.
+     */
     public function r2Key(WaCall $call): string
+    {
+        $when = ($call->created_at ?? now())->copy()->setTimezone(config('app.display_timezone')); // Dhaka time in the name
+        $conv = $call->conversation()->with('business:id,name')->first();
+        $name = trim((string) ($conv?->business?->name ?: $conv?->name));
+        // Keep letters of any language (Bangla too); drop what is awkward in a file name or a URL.
+        $name = trim(preg_replace(['/[\/\\\\:*?"<>|#%{}^~\[\]`\x00-\x1f]+/u', '/[\s_.-]+/u'], [' ', '-'], $name), '-');
+        $name = mb_substr($name, 0, 60) ?: 'unknown';
+
+        return rtrim(config('backup.prefix'), '/')."/recording/{$name}_{$call->wa_id}_{$when->format('Ymd-His')}_call-{$call->id}.webm";
+    }
+
+    /** Where recordings went before they were named after the customer (still checked when repairing old calls). */
+    public function legacyR2Key(WaCall $call): string
     {
         $when = ($call->created_at ?? now())->utc();
 

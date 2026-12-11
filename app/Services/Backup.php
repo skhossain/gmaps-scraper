@@ -12,7 +12,8 @@ use Symfony\Component\Process\Process;
  * PostgreSQL backups to Cloudflare R2.
  *
  * pg_dump in custom format (compressed, restorable table by table with pg_restore) is uploaded as
- *   <R2_PREFIX>backups/2026-11-30T10-05-00Z.dump
+ *   <R2_PREFIX>backups/2026-11-30T16-05-00-Dhaka.dump   (Asia/Dhaka time; older ones are named in UTC: ...T10-05-00Z.dump)
+ * A Dhaka name is never earlier than the UTC name of the same moment, so the names still sort oldest to newest.
  * Old ones are pruned: only the newest `keep_recent` (default 2) stay; `keep_days` > 0 also keeps one per day.
  * Status is kept in the settings table so the admin page can show it.
  */
@@ -57,7 +58,7 @@ class Backup
         $file = tempnam(sys_get_temp_dir(), 'crm-backup-');
         try {
             $this->pgDump($file);
-            $key = $this->dir().'/'.now()->utc()->format('Y-m-d\TH-i-s\Z').'.dump';
+            $key = $this->dir().'/'.now()->setTimezone(config('app.display_timezone'))->format('Y-m-d\TH-i-s').'-Dhaka.dump';
             $stream = fopen($file, 'r');
             $this->disk()->writeStream($key, $stream, ['ContentType' => 'application/octet-stream']);
             if (is_resource($stream)) {
@@ -89,7 +90,7 @@ class Backup
     {
         $keys = array_column($this->list(), 'key');
         $keep = array_flip(array_slice($keys, -config('backup.keep_recent')));
-        $cutoff = now()->utc()->subDays(config('backup.keep_days'))->format('Y-m-d');
+        $cutoff = now()->setTimezone(config('app.display_timezone'))->subDays(config('backup.keep_days'))->format('Y-m-d');
         $newestPerDay = [];
         foreach ($keys as $k) {
             if (config('backup.keep_days') > 0 && preg_match('#/(\d{4}-\d{2}-\d{2})T#', $k, $m) && $m[1] >= $cutoff) {

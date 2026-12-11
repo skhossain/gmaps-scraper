@@ -33,6 +33,12 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
+            // php-fpm (www-data) and the PM2 workers can be different users in the same group: folders and files get
+            // group access (Flysystem's default is 0700 folders, which hid call recordings from the upload job).
+            'permissions' => [
+                'file' => ['public' => 0664, 'private' => 0660],
+                'dir' => ['public' => 0775, 'private' => 0770],
+            ],
             'serve' => true,
             'throw' => false,
             'report' => false,

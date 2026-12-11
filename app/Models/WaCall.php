@@ -19,6 +19,11 @@ class WaCall extends Model
         ];
     }
 
+    public function conversation(): BelongsTo
+    {
+        return $this->belongsTo(WaConversation::class, 'wa_id', 'wa_id');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

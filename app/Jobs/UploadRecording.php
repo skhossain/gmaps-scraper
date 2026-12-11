@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 
 /**
  * Moves a finished call recording from this server to R2, then deletes the local file.
@@ -42,14 +43,22 @@ class UploadRecording implements ShouldBeUnique, ShouldQueue
         $local = Storage::disk('local');
         $path = Recordings::localPath($call);
         if (! $local->exists($path)) {
-            $key = $recordings->r2Key($call);
+            $dir = dirname($local->path($path));
+            if (is_dir($dir) && ! is_readable($dir)) {
+                // php-fpm (www-data) made the folder 0700 and this worker runs as another user: the file is there but
+                // hidden. Fail loudly (failed_jobs, log) and keep the recording, instead of calling it lost.
+                throw new RuntimeException("Cannot read {$dir} as user ".(function_exists('posix_geteuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? posix_geteuid()) : '?')
+                    .': run the queue worker as the web server user, or give it access to storage/.');
+            }
+            $key = $call->recording_path ?: $recordings->legacyR2Key($call);
             $call->update(Storage::disk('r2')->exists($key) // already moved by an earlier run
                 ? ['recording_status' => 'uploaded', 'recording_path' => $key, 'recording_updated_at' => now()]
                 : ['recording_status' => 'failed']);
 
             return;
         }
-        $key = $recordings->r2Key($call);
+        $key = $call->recording_path ?: $recordings->r2Key($call);
+        $call->update(['recording_path' => $key]); // fixed before the upload: a second run finds the same file
         $stream = $local->readStream($path);
         Storage::disk('r2')->writeStream($key, $stream, ['ContentType' => $call->recording_mime ?: 'audio/webm']);
         if (is_resource($stream)) {
