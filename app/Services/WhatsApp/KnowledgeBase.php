@@ -13,6 +13,9 @@ class KnowledgeBase
 {
     private const BLOCK = '/<!--\s*ai:\s*([A-Za-z0-9_ ]+?)\s*-->(.*?)<!--\s*\/ai\s*-->/s';
 
+    /** A part about prices and bargaining, left out while the admin has switched prices off. */
+    private const PRICE = '/<!--\s*price\s*-->.*?<!--\s*\/price\s*-->/s';
+
     private const ROW_CODE = '/^\|\s*([A-Z][A-Z0-9]*)(?:-[A-Z0-9-]+)?\s*\|/';
 
     public function __construct(private string $text) {}
@@ -57,17 +60,18 @@ class KnowledgeBase
 
     /**
      * The file for a customer of these business types; none known yet: only the parts every customer needs.
+     * Without prices, the parts marked as prices are left out.
      *
      * @param  list<string>  $types
      */
-    public function for(array $types): string
+    public function for(array $types, bool $prices = true): string
     {
         $known = $this->types();
         $wanted = array_intersect(array_map('strtoupper', $types), $known);
 
         $text = preg_replace_callback(self::BLOCK, function (array $m) use ($wanted) {
             return array_intersect(preg_split('/\s+/', strtoupper(trim($m[1]))), $wanted) ? $m[2] : '';
-        }, $this->text);
+        }, $prices ? $this->text : preg_replace(self::PRICE, '', $this->text));
 
         $lines = array_filter(explode("\n", $text), function (string $line) use ($known, $wanted) {
             return ! preg_match(self::ROW_CODE, $line, $m) || ! in_array($m[1], $known, true) || in_array($m[1], $wanted, true);

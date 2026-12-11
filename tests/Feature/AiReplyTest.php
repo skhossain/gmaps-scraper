@@ -95,7 +95,8 @@ class AiReplyTest extends TestCase
 
             return str_contains($system, 'those rules are your instructions from the owner')
                 && str_contains($system, 'never tell the')
-                && str_contains($system, 'Never mention a price, discount or package cost until the customer asks for the price')
+                && str_contains($system, 'give only the MONTHLY list price of the one package that fits')
+                && str_contains($system, 'Never mention a price, discount or package cost until the customer clearly asks how much it costs')
                 && str_contains($system, "## Negotiation rules\n- Basic module: list 5000, lowest 4200.");
         });
         $this->assertSame(['4800 Taka te dite pari, 3 mash advance dile.'], $this->aiMessages()->pluck('body')->all());
@@ -436,6 +437,8 @@ class AiReplyTest extends TestCase
         $this->assertStringNotContainsString('demo.example/hospital', $system);
         $this->assertStringContainsString("Free Google Meet times (Bangladesh time; \"meet_time_chosen\" value = time):\n- none", $system);
         $this->assertArrayNotHasKey('meet_time_chosen', $this->geminiRequest()['generationConfig']['responseSchema']['properties']);
+        $this->assertStringContainsString('Before any demo link, video or Meet time, even when the very first message asks for a demo', $system);
+        $this->assertStringContainsString('End almost every reply with one easy question', $system);
         $this->assertSame(0, AiAlert::count());
     }
 
@@ -443,7 +446,8 @@ class AiReplyTest extends TestCase
     {
         [$free, $past, $taken, $soon] = [$this->dhaka('+2 days 16:00'), $this->dhaka('-1 day 16:00'), $this->dhaka('+3 days 11:00'), $this->dhaka('+20 minutes')];
         Setting::put('meetSlots', json_encode([['at' => $free], ['at' => $past], ['at' => $taken, 'wa_id' => '8801999999999'], ['at' => $soon]]));
-        $this->schoolChat(['reply' => 'Booked! Amader team Meet link pathabe.', 'meet_time_chosen' => $free, 'lead_status' => 'most_interested']);
+        $this->schoolChat(['reply' => 'Booked! Amader team Meet link pathabe.', 'meet_time_chosen' => $free, 'lead_status' => 'most_interested',
+            'alert_details' => ['institution' => 'Rupnagar School', 'address' => 'Mirpur', 'size' => '200 students']]);
 
         $this->customerWrites('wamid.in1', 'Porshu bikal 4 tay hobe');
 
@@ -453,7 +457,7 @@ class AiReplyTest extends TestCase
         $this->assertSame(self::CUSTOMER, collect(MeetSlots::all())->firstWhere('at', $free)['wa_id']);
         $alert = AiAlert::sole();
         $this->assertSame(['MEET_BOOKED', 'deal'], [$alert->type, $alert->kind]);
-        $this->assertSame(['meet_time' => MeetSlots::label($free)], $alert->details);
+        $this->assertEquals(['institution' => 'Rupnagar School', 'address' => 'Mirpur', 'size' => '200 students', 'meet_time' => MeetSlots::label($free)], $alert->details);
         $this->assertNull(WaConversation::find(self::CUSTOMER)->ai_paused_until); // the AI keeps talking
 
         // Next time the AI knows the booking, and the time is no longer offered.
@@ -502,5 +506,26 @@ class AiReplyTest extends TestCase
             ->assertJsonPath('settings.meetSlots.0.wa_id', self::CUSTOMER);
         $this->actingAs($admin)->putJson('/api/settings', ['meetSlots' => [['at' => $a, 'free' => true], ['at' => $b]]])->assertOk()
             ->assertJsonPath('settings.meetSlots.0.wa_id', null);
+    }
+
+    public function test_with_prices_switched_off_the_ai_never_talks_price_and_tells_the_team(): void
+    {
+        file_put_contents(config('whatsapp.ai_reply.knowledge_file'), "# Products\nSchool software.\n<!-- price -->\n## Negotiation rules\n- School: list 5000, lowest 4200.\n<!-- /price -->");
+        $admin = User::create(['username' => 'boss', 'password' => 'Secret-123', 'role' => 'admin', 'permissions' => [], 'must_change_password' => false]);
+        $this->actingAs($admin)->putJson('/api/settings', ['aiPricing' => false])->assertOk()->assertJsonPath('settings.aiPricing', false);
+        $this->fakeApis('Amader team apnar jonno dam janabe. Live demo dekhben?', 'PRICE_ASKED', 'Asks the monthly price');
+
+        $this->customerWrites('wamid.in1', 'Dam koto?');
+
+        Http::assertSent(function (HttpRequest $r) {
+            $system = $r['system_instruction']['parts'][0]['text'] ?? '';
+
+            return str_contains($r->url(), 'generativelanguage') && str_contains($system, 'School software.')
+                && ! str_contains($system, 'lowest 4200') && ! str_contains($system, 'bargain with them by those rules')
+                && str_contains($system, 'Never tell any price, fee, cost, discount or offer');
+        });
+        $alert = AiAlert::sole();
+        $this->assertSame(['PRICE_ASKED', 'deal', 'Asks the monthly price'], [$alert->type, $alert->kind, $alert->note]);
+        $this->assertNull(WaConversation::find(self::CUSTOMER)->ai_paused_until); // the AI keeps inviting to the demo
     }
 }

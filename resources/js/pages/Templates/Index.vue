@@ -251,6 +251,16 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                         </span>
                     </span>
                 </label>
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 accent-brand-600" :checked="s.aiPricing" @change="save({ aiPricing: $event.target.checked }, 'ai')" />
+                    <span>
+                        <span class="font-medium">AI tells prices and bargains</span><br />
+                        <span class="text-xs text-slate-500">
+                            On: when a customer asks, the AI tells the price and bargains by the rules in the knowledge file.
+                            Off: the AI never talks about prices; it invites the customer to the live demo, sends the demo link, and leaves a "Price asked" alert so an agent tells the price.
+                        </span>
+                    </span>
+                </label>
                 <span class="text-sm" :class="ok(notice.ai) ? 'text-emerald-600' : 'text-red-600'">{{ notice.ai }}</span>
                 <p v-if="s.aiReply && !s.geminiKeyHint" class="text-sm text-red-600">AI is on, but no Gemini key is saved: it will not answer.</p>
                 <p v-if="s.aiReply && !s.aiKnowledgeFound" class="text-sm text-red-600">AI is on, but storage/app/ai/knowledge.md is missing: it will not answer.</p>
@@ -276,7 +286,7 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     <label class="mb-1 block text-sm font-medium">Demo and video presentation links</label>
                     <p class="mb-2 text-xs text-slate-500">
                         Per business type of the knowledge file. The AI sends only the link of the customer's business, exactly as saved here; change a link any time and the next answer uses it.
-                        A business without a link is sent to the AI alerts page as a demo request. Never put a login or password here.
+                        A business without a link is sent to the AI alerts page as a demo request. A link with a username / password in it is sent as it is, so use a demo account customers may use.
                     </p>
                     <p v-if="!Object.keys(links).length" class="text-sm text-slate-500">No business types are tagged in the knowledge file.</p>
                     <div v-for="(l, type) in links" :key="type" class="mb-2 grid gap-2 lg:grid-cols-[14rem_1fr_1fr]">

@@ -32,6 +32,7 @@ class AppSettings
             'freeEntryWindow' => self::freeEntryWindow($s),
             'aiReply' => self::aiReplyEnabled($s),
             'aiMedia' => self::aiMediaEnabled($s),
+            'aiPricing' => self::aiPricingEnabled($s),
             'geminiKeyHint' => ($key = self::geminiKey($s)) ? '…'.substr($key, -4) : null, // never the key itself
             'geminiModel' => self::geminiModel($s),
             'aiKnowledgeFound' => $found = is_file(config('whatsapp.ai_reply.knowledge_file')),
@@ -79,6 +80,12 @@ class AppSettings
     public static function aiMediaEnabled(?array $s = null): bool
     {
         return (($s ?? Setting::allValues())['aiMedia'] ?? '1') !== '0';
+    }
+
+    /** Whether the AI tells prices and bargains (admin on/off, default on); off: price questions go to the team. */
+    public static function aiPricingEnabled(?array $s = null): bool
+    {
+        return (($s ?? Setting::allValues())['aiPricing'] ?? '1') !== '0';
     }
 
     /** The Google AI Studio key saved from the settings page (stored encrypted), else GEMINI_API_KEY. */

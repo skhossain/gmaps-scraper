@@ -24,7 +24,8 @@ class AiAlert extends Model
     public const TYPES = [
         'DEAL_READY' => ['kind' => 'deal', 'pauses' => true],
         'DEAL_REQUEST' => ['kind' => 'deal', 'pauses' => true],
-        'MEET_BOOKED' => ['kind' => 'deal', 'pauses' => false], // raised by the app when the customer picks a Meet time
+        'MEET_BOOKED' => ['kind' => 'deal', 'pauses' => false],
+        'PRICE_ASKED' => ['kind' => 'deal', 'pauses' => false], // prices switched off: an agent tells the price // raised by the app when the customer picks a Meet time
         'SUPPORT' => ['kind' => 'confused', 'pauses' => true],
         'CUSTOM_NEED' => ['kind' => 'confused', 'pauses' => true],
         'DEMO_REQUEST' => ['kind' => 'confused', 'pauses' => true],

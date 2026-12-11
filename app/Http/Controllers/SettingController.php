@@ -26,6 +26,7 @@ class SettingController extends Controller
             'freeEntryWindow' => ['sometimes', 'boolean'],
             'aiReply' => ['sometimes', 'boolean'],
             'aiMedia' => ['sometimes', 'boolean'],
+            'aiPricing' => ['sometimes', 'boolean'],
             'geminiKey' => ['sometimes', 'nullable', 'string', 'max:200'], // empty: forget the saved key (.env is used again)
             'geminiModel' => ['sometimes', 'nullable', 'string', 'max:80', 'regex:/^[a-z0-9.\-]+$/'],
             'aiLinks' => ['sometimes', 'array'],
@@ -50,10 +51,10 @@ class SettingController extends Controller
             abort_unless($user->hasPermission('settings.manage'), 403, 'Only an admin can change the free entry-point window.');
             $data['freeEntryWindow'] = $data['freeEntryWindow'] ? '1' : '0';
         }
-        if (array_intersect_key($data, array_flip(['aiReply', 'aiMedia', 'geminiKey', 'geminiModel', 'aiLinks', 'meetSlots']))) {
+        if (array_intersect_key($data, array_flip(['aiReply', 'aiMedia', 'aiPricing', 'geminiKey', 'geminiModel', 'aiLinks', 'meetSlots']))) {
             abort_unless($user->hasPermission('settings.manage'), 403, 'Only an admin can change the AI reply settings.');
         }
-        foreach (['aiReply', 'aiMedia'] as $flag) {
+        foreach (['aiReply', 'aiMedia', 'aiPricing'] as $flag) {
             if (array_key_exists($flag, $data)) {
                 $data[$flag] = $data[$flag] ? '1' : '0';
             }

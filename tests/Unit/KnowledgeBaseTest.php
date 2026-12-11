@@ -52,4 +52,19 @@ class KnowledgeBaseTest extends TestCase
         $this->assertStringNotContainsString('Strips and boxes.', $general);
         $this->assertStringNotContainsString('| PHR-P |', $general);
     }
+
+    public function test_price_parts_are_left_out_when_prices_are_off(): void
+    {
+        $file = "# Plans\n<!-- price -->\n| SCH-S | 10 per student |\n<!-- /price -->\n<!-- ai: SCH -->\n## School\nFees module.\n<!-- price -->\nSchool bargaining.\n<!-- /price -->\n<!-- /ai -->";
+
+        $withPrices = (new KnowledgeBase($file))->for(['SCH']);
+        $withoutPrices = (new KnowledgeBase($file))->for(['SCH'], prices: false);
+
+        $this->assertStringContainsString('| SCH-S | 10 per student |', $withPrices);
+        $this->assertStringContainsString('School bargaining.', $withPrices);
+        $this->assertStringNotContainsString('per student', $withoutPrices);
+        $this->assertStringNotContainsString('bargaining', $withoutPrices);
+        $this->assertStringContainsString('Fees module.', $withoutPrices);
+        $this->assertSame(['SCH'], (new KnowledgeBase($file))->types());
+    }
 }
