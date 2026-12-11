@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
 use App\Models\WaNote;
@@ -30,6 +31,7 @@ class InboxController extends Controller
             'configured' => $this->wa->configured(),
             'open' => $request->query('wa') ? preg_replace('/\D/', '', (string) $request->query('wa')) : null,
             'ad' => preg_match('/^(any|unknown|\d{1,18})$/', (string) $request->query('ad')) ? (string) $request->query('ad') : '', // a link from the ad report
+            'users' => User::query()->orderBy('username')->get(['id', 'username']),
         ]);
     }
 
@@ -42,7 +44,18 @@ class InboxController extends Controller
             $digits = preg_replace('/\D/', '', $s);
             $q->where(fn ($w) => $w->where('name', 'ilike', $like)
                 ->orWhereHas('business', fn ($b) => $b->where('name', 'ilike', $like))
+                ->orWhereHas('messages', fn ($m) => $m->where('body', 'ilike', $like)) // a word or sentence from the chat
                 ->when(strlen($digits) >= 4, fn ($w) => $w->orWhere('wa_id', 'like', '%'.ltrim(preg_replace('/^880/', '', $digits), '0').'%')));
+        }
+        $request->validate(['user' => ['nullable', 'integer'], 'from' => ['nullable', 'date'], 'to' => ['nullable', 'date']]);
+        $userId = $request->integer('user') ?: null;
+        $from = $request->filled('from') ? Carbon::parse($request->query('from')) : null;
+        $to = $request->filled('to') ? Carbon::parse($request->query('to')) : null;
+        if ($userId || $from || $to) { // chats with a message in the time range (sent by that staff member, when one is picked)
+            $q->whereHas('messages', fn ($m) => $m
+                ->when($userId, fn ($m) => $m->where('user_id', $userId))
+                ->when($from, fn ($m) => $m->where('created_at', '>=', $from))
+                ->when($to, fn ($m) => $m->where('created_at', '<=', $to)));
         }
         if ($p = $request->query('project')) { // a project id, or 'none' for chats without one
             $p === 'none' ? $q->whereNull('project_id') : $q->where('project_id', (int) $p);

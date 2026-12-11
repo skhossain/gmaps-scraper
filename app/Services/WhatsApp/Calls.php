@@ -281,6 +281,7 @@ class Calls
             ->where('created_at', '>', now()->subHours(3))->exists()) {
             throw new WhatsAppException('You are already on a call.');
         }
+        $this->inbox->ensureNotBlocked($user, $this->inbox->conversation($waId));
         $perm = $this->permission($waId);
         if (! $perm['canCall']) {
             abort(response()->json(['message' => 'This customer has not allowed WhatsApp calls from you yet. Ask for call permission first.',
@@ -326,6 +327,7 @@ class Calls
     public function requestPermission(User $user, string $waId, ?string $text = null)
     {
         $conv = $this->inbox->conversation($waId);
+        $this->inbox->ensureNotBlocked($user, $conv);
         if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed. Use an approved template with a call-permission button instead.');
         }

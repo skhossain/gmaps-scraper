@@ -141,6 +141,70 @@ class WhatsAppTest extends TestCase
         $this->actingAs($agent)->putJson('/api/inbox/8801712345678/status', ['status' => null])->assertOk()->assertJsonPath('conversation.lead_status', null);
     }
 
+    public function test_chats_can_be_searched_by_a_word_or_sentence_from_their_messages(): void
+    {
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'Do you have School ERP pricing?'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.in2', 'hello'));
+        $deleted = WaChatMessage::query()->create(['wa_id' => '8801811111111', 'direction' => 'in', 'type' => 'text', 'body' => 'secret offer']);
+        $deleted->delete();
+        $agent = $this->user(['inbox.view']);
+
+        $list = fn (string $search) => $this->actingAs($agent)->getJson('/api/inbox/conversations?search='.urlencode($search))->assertOk()->json('conversations.*.wa_id');
+        $this->assertSame(['8801712345678'], $list('school erp'));
+        $this->assertSame(['8801712345678'], $list('ERP pricing'));
+        $this->assertSame([], $list('secret offer')); // deleted messages stay hidden
+    }
+
+    public function test_chats_are_filtered_by_the_team_member_who_wrote_and_a_time_range(): void
+    {
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.in2', 'hi'));
+        $rahim = $this->user(['inbox.view']);
+        $karim = $this->user(['inbox.view']);
+        WaChatMessage::query()->create(['wa_id' => '8801712345678', 'direction' => 'out', 'type' => 'text', 'body' => 'Hello', 'user_id' => $rahim->id, 'created_at' => '2026-12-01 10:00:00+00']);
+        WaChatMessage::query()->create(['wa_id' => '8801811111111', 'direction' => 'out', 'type' => 'text', 'body' => 'Hello', 'user_id' => $karim->id, 'created_at' => '2026-12-05 10:00:00+00']);
+
+        $list = fn (string $query) => $this->actingAs($rahim)->getJson('/api/inbox/conversations?'.$query)->assertOk()->json('conversations.*.wa_id');
+        $this->assertSame(['8801712345678'], $list("user={$rahim->id}"));
+        $this->assertSame(['8801811111111'], $list('from=2026-12-04T00:00:00Z&to=2026-12-06T00:00:00Z'));
+        $this->assertSame([], $list("user={$rahim->id}&from=2026-12-04T00:00:00Z")); // both together: his message in that range
+        $this->actingAs($rahim)->getJson('/api/inbox/conversations?from=nonsense')->assertStatus(422);
+    }
+
+    public function test_only_admins_or_permitted_users_message_a_not_interested_customer(): void
+    {
+        $n = 0;
+        Http::fake(['graph.facebook.com/*' => function () use (&$n) {
+            return Http::response(['messages' => [['id' => 'wamid.OUT'.++$n]]]);
+        }]);
+        $this->webhook($this->incoming('8801712345678', 'wamid.in1', 'hi'));
+        $this->webhook($this->incoming('8801811111111', 'wamid.in2', 'hi'));
+        WaConversation::where('wa_id', '8801712345678')->update(['lead_status' => 'not_interested']);
+        $agent = $this->user(['inbox.view', 'inbox.send', 'whatsapp.paid']);
+        $url = '/api/inbox/8801712345678/messages';
+
+        $this->actingAs($agent)->postJson($url, ['text' => 'hello'])->assertForbidden();
+        $this->actingAs($agent)->postJson($url, ['template' => ['name' => 'offer_1', 'language' => 'en']])->assertForbidden();
+        $other = WaChatMessage::where('wa_message_id', 'wamid.in2')->first();
+        $this->actingAs($agent)->postJson("/api/inbox/messages/{$other->id}/forward", ['to' => '8801712345678'])->assertForbidden();
+        Http::assertNothingSent();
+
+        $this->actingAs($this->user(['inbox.view', 'inbox.send', 'inbox.not_interested']))->postJson($url, ['text' => 'hello'])->assertOk();
+        $this->actingAs($this->user([], 'admin'))->postJson($url, ['text' => 'hello again'])->assertOk();
+        $this->actingAs($agent)->postJson('/api/inbox/8801811111111/messages', ['text' => 'hello'])->assertOk(); // other customers are not affected
+    }
+
+    public function test_bulk_skips_not_interested_customers_unless_the_sender_may_message_them(): void
+    {
+        Http::fake(['graph.facebook.com/*' => Http::response(['messages' => [['id' => 'wamid.OUT']]])]);
+        $this->biz(['name' => 'A', 'phone' => '01712345678']);
+        $this->biz(['name' => 'B']);
+        WaConversation::create(['wa_id' => '8801712345678', 'lead_status' => 'not_interested']);
+
+        $this->actingAs($this->user(['bulk.send', 'whatsapp.paid']))->postJson('/api/bulk/start', ['mode' => 'text', 'text' => 'Hello {name}', 'delayMs' => 300])->assertOk();
+        $this->assertSame([1, 1], [BulkRun::first()->sent, BulkRun::first()->skipped]);
+    }
+
     /* ---------- notes ---------- */
 
     public function test_the_team_keeps_several_notes_per_number(): void

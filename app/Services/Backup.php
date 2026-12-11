@@ -49,6 +49,8 @@ class Backup
         $counter = $this->changeCounter();
         $recent = isset($last['at']) && now()->diffInHours($last['at'], true) < config('backup.force_every_hours');
         if (! $force && $recent && ($last['counter'] ?? null) === $counter) {
+            rescue(fn () => $this->prune(), report: true); // old backups go even when no new one is needed
+
             return null;
         }
 

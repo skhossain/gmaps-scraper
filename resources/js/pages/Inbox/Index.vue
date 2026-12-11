@@ -11,12 +11,14 @@ import { waNumber, fillTemplate } from '@/lib/messaging';
 import { on } from '@/lib/realtime';
 import { startCall, callState } from '@/lib/calls';
 
-const props = defineProps({ configured: Boolean, open: String, ad: String });
+const props = defineProps({ configured: Boolean, open: String, ad: String, users: { type: Array, default: () => [] } });
 const { can } = useAuth();
 // Paid WhatsApp messages (templates, anything outside the free 24-hour window) need their own permission.
 const canPaid = computed(() => can('whatsapp.paid'));
 // A customer from an ad that we answered in time has Meta's free entry window: templates cost nothing then.
 const canTemplate = computed(() => canPaid.value || !!conv.value?.entry_window_open);
+// A customer marked "Not interested" gets messages and calls only from an admin or someone with that permission.
+const blockedNotInterested = computed(() => conv.value?.lead_status === 'not_interested' && !can('inbox.not_interested'));
 
 /* ---------- conversation list ---------- */
 const convs = ref([]);
@@ -31,17 +33,21 @@ const categoryFilter = ref(''); // '' = all, 'none', or a business type key
 const statusFilter = ref('');   // '' = all, 'none', or a status key
 const adFilter = ref(props.ad || ''); // '' = all, 'any' = from any ad, 'unknown', or an ad's id
 const ads = ref([]);
-const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value || adFilter.value));
+const userFilter = ref(''); // '' = anyone, or the id of the staff member who sent a message
+const fromFilter = ref(''); // datetime-local values, in the browser's time zone
+const toFilter = ref('');
+const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value || adFilter.value || userFilter.value || fromFilter.value || toFilter.value));
+const isoOf = (local) => (local ? new Date(local).toISOString() : '');
 // What Meta says our message costs (from its delivery reports).
 const PRICING = { regular: 'Charged', free_entry_point: 'Free (ad)', free_customer_service: 'Free' };
 const PRICING_LINE = { regular: 'Meta is charging for your last message to this customer.', free_entry_point: 'Meta confirmed: your last message was free (ad window).', free_customer_service: 'Meta: your last message was free, but not because of an ad window.' };
 const STATUS_COLORS = { most_interested: 'bg-emerald-600 text-white', interested: 'bg-emerald-100 text-emerald-800', follow_up: 'bg-amber-100 text-amber-800', demo_done: 'bg-sky-100 text-sky-800', customer: 'bg-violet-100 text-violet-800', not_interested: 'bg-red-100 text-red-700' };
-watch([projectFilter, categoryFilter, statusFilter, adFilter], () => loadList());
+watch([projectFilter, categoryFilter, statusFilter, adFilter, userFilter, fromFilter, toFilter], () => loadList());
 const listTotal = ref(0); // all chats matching the search / project filter (the list itself loads 50 at a time)
 let listReq = 0;
 async function loadList() {
     const mine = ++listReq;
-    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '') + (categoryFilter.value ? '&category=' + categoryFilter.value : '') + (statusFilter.value ? '&status=' + statusFilter.value : '') + (adFilter.value ? '&ad=' + adFilter.value : '')).catch(() => null);
+    const d = await api('GET', '/api/inbox/conversations?search=' + encodeURIComponent(search.value.trim()) + (projectFilter.value ? '&project=' + projectFilter.value : '') + (categoryFilter.value ? '&category=' + categoryFilter.value : '') + (statusFilter.value ? '&status=' + statusFilter.value : '') + (adFilter.value ? '&ad=' + adFilter.value : '') + (userFilter.value ? '&user=' + userFilter.value : '') + (fromFilter.value ? '&from=' + encodeURIComponent(isoOf(fromFilter.value)) : '') + (toFilter.value ? '&to=' + encodeURIComponent(isoOf(toFilter.value)) : '')).catch(() => null);
     if (d && mine === listReq) { convs.value = d.conversations; listTotal.value = d.total ?? d.conversations.length; }
 }
 let searchTimer;
@@ -144,7 +150,7 @@ function onNotesChanged(c) {
 }
 const FORWARDABLE = ['text', 'template', 'button', 'interactive'];
 const canForward = (m) => can('inbox.send') && (isMedia(m) || (FORWARDABLE.includes(m.type) && !!m.body));
-const canReply = (m) => can('inbox.send') && !!conv.value?.can_send && !!m.wa_message_id && m.status !== 'failed';
+const canReply = (m) => can('inbox.send') && !blockedNotInterested.value && !!conv.value?.can_send && !!m.wa_message_id && m.status !== 'failed';
 const snippet = (m) => m.body || { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', document: '📄 Document', sticker: 'Sticker' }[m.type] || `[${m.type}]`;
 const authorOf = (m) => (m.direction === 'out' ? 'You' : titleOf(conv.value));
 function startReply(m) {
@@ -513,6 +519,15 @@ const calls = ref([]);
 const CALL_LABEL = { completed: 'Completed', missed: 'Missed', rejected: 'Rejected', no_answer: 'No answer', failed: 'Failed', ringing: 'Ringing', connecting: 'Connecting', accepted: 'In progress' };
 const BAD = ['missed', 'rejected', 'failed', 'no_answer'];
 const playing = ref(null); // call id whose recording player is open
+const playError = ref(''); // why the open recording would not play (the server's message, or the HTTP status)
+watch(playing, () => (playError.value = ''));
+async function onPlayError(id) {
+    const res = await fetch(`/api/call-recordings/${id}`, { headers: { Accept: 'application/json', Range: 'bytes=1-1' } }).catch(() => null);
+    if (!res) return (playError.value = 'Could not reach the server.');
+    if (res.ok) return (playError.value = 'The file downloaded, but this browser cannot play it (it may be empty or damaged).');
+    const body = await res.json().catch(() => null);
+    playError.value = (body?.message || 'The server answered with an error') + ` (HTTP ${res.status})`;
+}
 async function loadCalls() {
     calls.value = (await api('GET', '/api/calls?limit=100').catch(() => ({ calls: [] }))).calls;
 }
@@ -588,7 +603,10 @@ async function setCalling(enabled) {
                                 <span class="shrink-0 text-xs text-slate-400">{{ formatTime(c.created_at, { dateStyle: 'short', timeStyle: 'short' }) }}</span>
                             </button>
                             <div v-if="c.recording_status && can('calls.recordings')" class="px-3 pb-2.5 pl-11">
-                                <audio v-if="playing === c.id" :src="`/api/call-recordings/${c.id}`" controls autoplay class="h-9 w-full"></audio>
+                                <template v-if="playing === c.id">
+                                    <audio :src="`/api/call-recordings/${c.id}`" controls autoplay class="h-9 w-full" @error="onPlayError(c.id)"></audio>
+                                    <p v-if="playError" class="mt-1 text-xs text-red-600">Recording cannot be played: {{ playError }}</p>
+                                </template>
                                 <button v-else class="text-xs font-semibold text-brand-600 hover:underline" @click="playing = c.id">▶ Play recording</button>
                             </div>
                         </li>
@@ -596,7 +614,7 @@ async function setCalling(enabled) {
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
                 <div v-if="tab === 'chats'" class="flex flex-col gap-2 p-2">
-                    <input v-model="search" type="search" class="input w-full" placeholder="Search name or number" @input="onSearch" />
+                    <input v-model="search" type="search" class="input w-full" placeholder="Search name, number or message" @input="onSearch" />
                     <div class="flex w-full gap-2">
                         <select v-if="projects.length" v-model="projectFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show one project's chats">
                             <option value="">All projects</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="none">No project</option>
@@ -613,6 +631,15 @@ async function setCalling(enabled) {
                         <option v-for="a in ads" :key="a.id" :value="String(a.id)">Ad: {{ a.headline || a.source_id }} ({{ String(a.source_id).slice(-6) }})</option>
                         <option value="unknown">Ad not known (marked by hand)</option>
                     </select>
+                    <select v-if="users.length" v-model="userFilter" class="input w-full px-1 text-xs" title="Show chats where this team member sent a message">
+                        <option value="">Any team member</option><option v-for="u in users" :key="u.id" :value="String(u.id)">Sent by {{ u.username }}</option>
+                    </select>
+                    <div class="flex w-full items-center gap-1 text-xs text-slate-500">
+                        <input v-model="fromFilter" type="datetime-local" class="input min-w-0 flex-1 px-1 text-xs" title="Chats with a message from this time" />
+                        <span>–</span>
+                        <input v-model="toFilter" type="datetime-local" class="input min-w-0 flex-1 px-1 text-xs" title="Chats with a message up to this time" />
+                        <button v-if="fromFilter || toFilter" type="button" class="px-1 text-slate-400 hover:text-slate-700" title="Clear the time range" @click="fromFilter = ''; toFilter = ''">✕</button>
+                    </div>
                 </div>
                 <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">{{ filtered ? 'No chats match this search or filter.' : 'No conversations yet. Messages customers send to your WhatsApp number appear here.' }}</p>
                 <ul v-if="tab === 'chats'" class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
@@ -660,8 +687,8 @@ async function setCalling(enabled) {
                             </div>
                         </div>
                         <button class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Notes about this customer (only your team sees them)" aria-label="Notes" @click="showNotes = true">📝<span class="max-sm:hidden"> Notes</span><span v-if="conv.notes_count" class="ml-1 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">{{ conv.notes_count }}</span></button>
-                        <button v-if="can('calls.make') && conv.can_send && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
-                        <button v-if="can('calls.make')" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
+                        <button v-if="can('calls.make') && !blockedNotInterested && conv.can_send && conv.call_permission !== 'permanent'" class="btn-outline shrink-0 px-3 text-xs sm:text-sm" title="Ask the customer's permission to call them on WhatsApp" aria-label="Ask call permission" @click="askPermission"><span class="sm:hidden">🔔</span><span class="max-sm:hidden">Ask call permission</span></button>
+                        <button v-if="can('calls.make') && !blockedNotInterested" class="btn bg-emerald-600 px-3 text-white hover:bg-emerald-700" :disabled="!!callState.current" @click="call">☎ Call</button>
                     </div>
                     <button class="flex w-full items-center justify-between gap-2 border-b px-3 py-1.5 text-left text-xs lg:hidden" :class="conv.window_open || conv.entry_window_open ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-amber-100 bg-amber-50 text-amber-900'" @click="showInfo = !showInfo">
                         <span class="truncate">{{ conv.window_open ? 'Window open until ' + formatTime(windowUntil, { dateStyle: 'short', timeStyle: 'short' }) : conv.entry_window_open ? 'Ad customer window until ' + formatTime(conv.entry_window_until, { dateStyle: 'short', timeStyle: 'short' }) : 'Free window closed' }}<template v-if="conv.lead_status || conv.project_name || conv.category"> · {{ [statuses[conv.lead_status] || conv.lead_status, conv.project_name, categories[conv.category] || conv.category].filter(Boolean).join(' · ') }}</template></span>
@@ -739,7 +766,8 @@ async function setCalling(enabled) {
                             </li>
                         </ul>
                     </div>
-                    <div v-if="can('inbox.send')" class="border-t border-slate-100 p-2">
+                    <p v-if="can('inbox.send') && blockedNotInterested" class="border-t border-slate-100 bg-red-50 p-3 text-center text-sm text-red-700">This customer is marked "Not interested". Only an admin or someone with permission can message or call them.</p>
+                    <div v-else-if="can('inbox.send')" class="border-t border-slate-100 p-2">
                         <div v-if="!useTemplate">
                             <div v-if="replying" class="mb-2 flex items-center gap-2 rounded-lg border-l-4 border-emerald-600 bg-slate-100 px-3 py-1.5 text-sm">
                                 <div class="min-w-0 flex-1">

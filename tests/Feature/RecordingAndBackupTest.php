@@ -128,6 +128,11 @@ class RecordingAndBackupTest extends TestCase
         $this->assertSame(2, $deleted);
         $this->assertCount(2, Storage::disk('r2')->files('crm/backups'));
         $this->assertNotNull(json_decode(Setting::get('backup:last'), true)['size']);
+
+        // A skipped run (nothing changed) still deletes old backups.
+        Storage::disk('r2')->put('crm/backups/2026-01-01T00-00-00Z.dump', 'x');
+        $this->artisan('crm:backup')->expectsOutputToContain('Nothing changed')->assertSuccessful();
+        $this->assertCount(2, Storage::disk('r2')->files('crm/backups'));
     }
 
     public function test_backup_status_and_button_need_settings_permission(): void

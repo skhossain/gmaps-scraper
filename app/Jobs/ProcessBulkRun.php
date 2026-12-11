@@ -3,15 +3,17 @@
 namespace App\Jobs;
 
 use App\Exceptions\WhatsAppException;
-use App\Models\Business;
 use App\Models\BulkRun;
+use App\Models\Business;
 use App\Models\Message;
+use App\Models\WaConversation;
 use App\Services\WhatsApp\Inbox;
-use App\Services\WhatsApp\WhatsAppClient;
 use App\Services\WhatsApp\WebhookHandler;
+use App\Services\WhatsApp\WhatsAppClient;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Sleep;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -24,6 +26,7 @@ class ProcessBulkRun implements ShouldQueue
     use Queueable;
 
     public int $tries = 1;
+
     public int $timeout = 180;
 
     // Errors that will fail every message the same way: stop instead of burning through the whole list.
@@ -76,11 +79,12 @@ class ProcessBulkRun implements ShouldQueue
         $b = Business::find($businessId);
         try {
             $to = $b ? Inbox::waId($b->phone) : '';
-        } catch (\Illuminate\Validation\ValidationException) {
+        } catch (ValidationException) {
             $to = ''; // not a usable number
         }
         // Checked again here: the business may have changed since the run started.
-        if (! $b || ! $b->active || $b->no_whatsapp || ! Inbox::isValidBdMobile($to)) {
+        if (! $b || ! $b->active || $b->no_whatsapp || ! Inbox::isValidBdMobile($to)
+            || Inbox::blockedAsNotInterested($run->user, WaConversation::find($to))) {
             $run->skipped++;
 
             return null;

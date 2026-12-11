@@ -254,9 +254,21 @@ class Inbox
 
     /* ---------- outgoing (agents) ---------- */
 
+    /** A customer marked "Not interested" gets no message or call unless the sender is an admin or has the permission for it. */
+    public static function blockedAsNotInterested(?User $user, ?WaConversation $conv): bool
+    {
+        return $conv?->lead_status === 'not_interested' && ! $user?->hasPermission('inbox.not_interested');
+    }
+
+    public function ensureNotBlocked(User $user, WaConversation $conv): void
+    {
+        abort_if(self::blockedAsNotInterested($user, $conv), 403, 'This customer is marked "Not interested": you do not have permission to message or call them. Ask an admin.');
+    }
+
     public function sendText(User $user, string $waId, string $text, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
+        $this->ensureNotBlocked($user, $conv);
         if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed: the customer has not written in the last 24 hours. Send an approved template instead.');
         }
@@ -273,6 +285,7 @@ class Inbox
     public function sendFile(User $user, string $waId, UploadedFile $file, ?string $caption, bool $voice = false, ?WaChatMessage $replyTo = null): WaChatMessage
     {
         $conv = $this->conversation($waId);
+        $this->ensureNotBlocked($user, $conv);
         if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window is closed: files can only be sent while the customer has written in the last 24 hours.');
         }
@@ -320,6 +333,7 @@ class Inbox
     public function forward(User $user, WaChatMessage $source, string $waId): WaChatMessage
     {
         $conv = $this->conversation($waId);
+        $this->ensureNotBlocked($user, $conv);
         if (! $conv->canSendFreeForm()) {
             throw new WhatsAppException('The 24-hour window of that chat is closed: you can only forward to a customer who has written in the last 24 hours.');
         }
@@ -384,6 +398,7 @@ class Inbox
     public function sendTemplate(User $user, string $waId, string $name, string $language, array $params, ?string $preview): WaChatMessage
     {
         $conv = $this->conversation($waId);
+        $this->ensureNotBlocked($user, $conv);
         $values = array_map(fn ($p) => mb_substr(trim(preg_replace('/\s*[\n\t]+\s*|\s{4,}/u', ' ', (string) $p)), 0, 1000), $params);
         $wamid = $this->client->sendTemplate($waId, $name, $language, $values);
         $body = mb_substr($preview ?: "[Template {$name}] ".implode(' | ', $values), 0, 4000);

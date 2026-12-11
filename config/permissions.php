@@ -18,6 +18,7 @@ return [
         'inbox.send' => ['group' => 'WhatsApp messages', 'label' => 'Reply in the free 24-hour window (text messages)'],
         'inbox.ad_window' => ['group' => 'WhatsApp messages', 'label' => 'Mark a chat as an ad customer (opens the free 7-day ad window by hand)'],
         'inbox.tag' => ['group' => 'WhatsApp messages', 'label' => 'Set or change a chat\'s status, project, business type and source'],
+        'inbox.not_interested' => ['group' => 'WhatsApp messages', 'label' => 'Message or call customers marked "Not interested" (chat, files, templates, forwards, bulk, calls)'],
         'inbox.delete' => ['group' => 'WhatsApp messages', 'label' => 'Delete messages from the CRM inbox (the customer still keeps them on WhatsApp)'],
         'whatsapp.paid' => ['group' => 'WhatsApp messages', 'label' => 'Send paid messages: templates, outside the 24-hour window', 'paid' => true],
         'bulk.send' => ['group' => 'WhatsApp messages', 'label' => 'Bulk WhatsApp sending + submit templates to Meta (also needs "paid messages")', 'paid' => true],

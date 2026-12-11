@@ -11,6 +11,9 @@ use App\Models\User;
 use App\Models\WaCall;
 use App\Models\WaChatMessage;
 use App\Models\WaConversation;
+use App\Services\Push;
+use App\Services\WhatsApp\Calls;
+use App\Services\WhatsApp\WhatsAppClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Event;
@@ -134,7 +137,7 @@ class CallsTest extends TestCase
     public function test_unanswered_call_becomes_missed(): void
     {
         $this->ring();
-        (new ExpireCall('wacid.1'))->handle(app(\App\Services\WhatsApp\Calls::class), app(\App\Services\WhatsApp\WhatsAppClient::class));
+        (new ExpireCall('wacid.1'))->handle(app(Calls::class), app(WhatsAppClient::class));
         $this->assertSame('missed', WaCall::first()->status);
         $this->assertSame('Missed call', WaChatMessage::where('direction', 'system')->value('body'));
         // A late terminate webhook does not change it again.
@@ -150,6 +153,21 @@ class CallsTest extends TestCase
         $this->actingAs($caller)->postJson('/api/calls', ['waId' => '01712345678', 'sdp' => self::SDP])
             ->assertStatus(409)->assertJsonPath('needPermission', true)->assertJsonPath('permission.canRequest', true);
         $this->assertSame('no_permission', WaConversation::find('8801712345678')->call_permission);
+    }
+
+    public function test_a_not_interested_customer_is_called_only_by_admins_or_permitted_users(): void
+    {
+        Http::fake(['graph.facebook.com/v26.0/PNID/call_permissions*' => Http::response(['permission' => ['status' => 'no_permission'],
+            'actions' => [['action_name' => 'start_call', 'can_perform_action' => false]]])]);
+        WaConversation::create(['wa_id' => '8801712345678', 'lead_status' => 'not_interested']);
+        $caller = $this->user(['calls.make'], 'caller');
+
+        $this->actingAs($caller)->postJson('/api/calls', ['waId' => '01712345678', 'sdp' => self::SDP])->assertForbidden();
+        $this->actingAs($caller)->postJson('/api/inbox/8801712345678/call-permission')->assertForbidden();
+        Http::assertNothingSent();
+
+        $this->actingAs($this->user(['calls.make', 'inbox.not_interested'], 'allowed'))->postJson('/api/calls', ['waId' => '01712345678', 'sdp' => self::SDP])
+            ->assertStatus(409); // past the block: Meta's own call permission is checked next
     }
 
     public function test_outgoing_call_relays_metas_answer_even_if_it_comes_early(): void
@@ -189,7 +207,7 @@ class CallsTest extends TestCase
         $u = $this->user([], 'phone_owner');
         PushSubscription::create(['user_id' => $u->id, 'kind' => 'fcm', 'endpoint' => 'device-token']);
 
-        $push = app(\App\Services\Push::class);
+        $push = app(Push::class);
         $push->deliver([$u->id], ['title' => 'Incoming WhatsApp call', 'body' => 'Rahim', 'urgent' => true,
             'data' => ['kind' => 'call', 'callId' => 'wacid.9', 'waId' => '8801712345678', 'name' => 'Rahim']]);
         $push->deliver([$u->id], ['title' => 'Rahim', 'body' => 'Hello', 'url' => '/inbox?wa=1']);
