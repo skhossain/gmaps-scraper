@@ -7,6 +7,7 @@ use App\Support\AppSettings;
 use App\Support\Audit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\Rule;
 
 class SettingController extends Controller
@@ -22,6 +23,10 @@ class SettingController extends Controller
             'contact' => ['sometimes', 'nullable', 'string', 'max:300'],
             'minDelay' => ['sometimes', 'integer', "between:{$lo},{$hi}"],
             'freeEntryWindow' => ['sometimes', 'boolean'],
+            'aiReply' => ['sometimes', 'boolean'],
+            'aiMedia' => ['sometimes', 'boolean'],
+            'geminiKey' => ['sometimes', 'nullable', 'string', 'max:200'], // empty: forget the saved key (.env is used again)
+            'geminiModel' => ['sometimes', 'nullable', 'string', 'max:80', 'regex:/^[a-z0-9.\-]+$/'],
         ], ['minDelay.between' => "Minimum delay must be between {$lo} and {$hi} seconds."]);
 
         if (array_intersect_key($data, array_flip(['whatsappMode', 'company', 'contact']))) {
@@ -34,11 +39,25 @@ class SettingController extends Controller
             abort_unless($user->hasPermission('settings.manage'), 403, 'Only an admin can change the free entry-point window.');
             $data['freeEntryWindow'] = $data['freeEntryWindow'] ? '1' : '0';
         }
+        if (array_intersect_key($data, array_flip(['aiReply', 'aiMedia', 'geminiKey', 'geminiModel']))) {
+            abort_unless($user->hasPermission('settings.manage'), 403, 'Only an admin can change the AI reply settings.');
+        }
+        foreach (['aiReply', 'aiMedia'] as $flag) {
+            if (array_key_exists($flag, $data)) {
+                $data[$flag] = $data[$flag] ? '1' : '0';
+            }
+        }
+        $audit = $data;
+        if (array_key_exists('geminiKey', $data)) {
+            $key = trim((string) $data['geminiKey']);
+            $data['geminiKey'] = $key === '' ? '' : Crypt::encryptString($key);
+            $audit['geminiKey'] = $key === '' ? 'removed' : 'changed'; // the key never goes into the log
+        }
         foreach ($data as $key => $value) {
             Setting::put($key, trim((string) $value));
         }
         if ($data) {
-            Audit::log('settings.update', details: $data);
+            Audit::log('settings.update', details: $audit);
         }
 
         return response()->json(['ok' => true, 'settings' => AppSettings::all()]);

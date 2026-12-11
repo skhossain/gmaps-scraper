@@ -18,7 +18,8 @@ const NAV = [
     { href: '/', label: 'Home', perms: null },
     { href: '/collector', label: 'Collector', perms: ['businesses.view', 'collector.run'] },
     { href: '/crm', label: 'CRM', perms: ['crm.view'] },
-    { href: '/inbox', label: 'Inbox', perms: ['inbox.view'], badge: true },
+    { href: '/inbox', label: 'Inbox', perms: ['inbox.view'], badge: 'unread' },
+    { href: '/ai-alerts', label: 'AI alerts', perms: ['inbox.view'], badge: 'alerts' },
     { href: '/bulk', label: 'Bulk WhatsApp', perms: ['bulk.send'] },
     { href: '/templates', label: 'Templates & settings', perms: ['templates.manage', 'settings.manage'] },
     { href: '/users', label: 'Users', perms: ['users.manage'] },
@@ -30,22 +31,40 @@ const flash = computed(() => page.props.flash || {});
 
 // Unread WhatsApp messages next to "Inbox": updated live, plus a slow check in case the socket was down.
 const unread = ref(0);
+const alerts = ref(0); // new AI alerts (deals, questions the AI could not answer)
+const badges = { unread, alerts };
 let unreadTimer;
 let off = null;
+let offAlerts = null;
 async function checkUnread() {
     if (!can('inbox.view') || document.hidden) return;
     unread.value = (await api('GET', '/api/inbox/unread').catch(() => ({ unread: unread.value }))).unread;
 }
+async function checkAlerts() {
+    if (!can('inbox.view') || document.hidden) return;
+    alerts.value = (await api('GET', '/api/ai-alerts/unread').catch(() => ({ unread: alerts.value }))).unread;
+}
 const wantsAlerts = computed(() => can('calls.receive', 'inbox.view'));
 onMounted(() => {
     checkUnread();
-    unreadTimer = setInterval(checkUnread, 120000);
+    checkAlerts();
+    unreadTimer = setInterval(() => { checkUnread(); checkAlerts(); }, 120000);
     window.addEventListener('inbox:read', checkUnread);
-    if (can('inbox.view')) off = on('inbox', 'wa.message', (d) => { if (d.message?.direction === 'in') checkUnread(); });
+    window.addEventListener('ai-alerts:read', checkAlerts);
+    if (can('inbox.view')) {
+        off = on('inbox', 'wa.message', (d) => { if (d.message?.direction === 'in') checkUnread(); });
+        offAlerts = on('inbox', 'ai.alert', checkAlerts);
+    }
     initCalls(user.value); // once per page load; survives page changes
     if (wantsAlerts.value) enablePush(false).catch(() => {});
 });
-onBeforeUnmount(() => { clearInterval(unreadTimer); window.removeEventListener('inbox:read', checkUnread); off?.(); });
+onBeforeUnmount(() => {
+    clearInterval(unreadTimer);
+    window.removeEventListener('inbox:read', checkUnread);
+    window.removeEventListener('ai-alerts:read', checkAlerts);
+    off?.();
+    offAlerts?.();
+});
 
 async function turnOnAlerts() {
     try { await enablePush(true); } catch (e) { alert(e.message); }
@@ -64,7 +83,7 @@ async function logout() {
             <nav class="flex w-full items-center gap-1 overflow-x-auto text-sm whitespace-nowrap [scrollbar-width:none] sm:w-auto">
                 <Link v-for="n in links" :key="n.href" :href="n.href"
                     class="shrink-0 rounded-md px-2.5 py-1.5 font-medium"
-                    :class="isCurrent(n.href) ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'">{{ n.label }}<span v-if="n.badge && unread" class="ml-1 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">{{ unread > 99 ? '99+' : unread }}</span></Link>
+                    :class="isCurrent(n.href) ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-100'">{{ n.label }}<span v-if="n.badge && badges[n.badge].value" class="ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" :class="n.badge === 'alerts' ? 'bg-amber-500' : 'bg-emerald-600'">{{ badges[n.badge].value > 99 ? '99+' : badges[n.badge].value }}</span></Link>
                 <span class="mx-1 h-5 w-px shrink-0 bg-slate-200"></span>
                 <span class="flex shrink-0 items-center rounded-md border border-slate-200 text-slate-600" title="Text size (saved on this device)">
                     <button class="px-2 py-1 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40" :disabled="fontScale <= MIN" aria-label="Smaller text" @click="smaller">A−</button>

@@ -29,6 +29,7 @@ class WaConversation extends Model
             'entry_window_until' => 'datetime',
             'meta_pricing_at' => 'datetime',
             'entry_denied_at' => 'datetime',
+            'ai_paused_until' => 'datetime',
         ];
     }
 

@@ -11,6 +11,17 @@ return [
         'other' => 'Other',
     ],
 
+    // Which business types of the AI knowledge file (storage/app/ai/knowledge.md, its "ai:" tags) a customer of each
+    // category needs, so the AI gets only that part from the first message. Space-separated; a category not listed
+    // (like "other") gets the general part until the AI finds the business type itself.
+    'category_ai_types' => [
+        'school' => 'SCH',
+        'hospital' => 'HSP',
+        'doctor' => 'HSP',
+        'supershop' => 'POS',
+        'tiles' => 'STK POS',
+    ],
+
     // How far a customer is (key => label), set by hand in the inbox. Shown in this order.
     'statuses' => [
         'most_interested' => 'Most interested',

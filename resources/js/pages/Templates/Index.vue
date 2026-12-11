@@ -10,7 +10,12 @@ const { user, can } = useAuth();
 
 const list = ref([...props.templates]);
 const s = reactive({ ...props.settings });
-const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '', fep: '' });
+const notice = reactive({ mode: '', contact: '', delay: '', tpl: '', proj: '', fep: '', ai: '', aiKey: '' });
+const geminiKey = ref('');
+async function saveGeminiKey(value) {
+    await save({ geminiKey: value }, 'aiKey');
+    geminiKey.value = '';
+}
 function flash(key, text) {
     notice[key] = text;
     setTimeout(() => (notice[key] = ''), 2500);
@@ -202,6 +207,50 @@ onMounted(() => { if (can('settings.manage')) loadBackup(); if (user.value?.role
                     </span>
                 </label>
                 <span class="text-sm" :class="ok(notice.fep) ? 'text-emerald-600' : 'text-red-600'">{{ notice.fep }}</span>
+            </div>
+            <div v-if="can('settings.manage')" class="mt-5 space-y-3 border-t border-slate-100 pt-4">
+                <h3 class="text-sm font-semibold">AI reply (Gemini)</h3>
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 accent-brand-600" :checked="s.aiReply" @change="save({ aiReply: $event.target.checked }, 'ai')" />
+                    <span>
+                        <span class="font-medium">Answer customers with AI</span><br />
+                        <span class="text-xs text-slate-500">
+                            Only inside the free 24-hour window, at least 1 minute after the customer's last message, and never while an agent wrote in the last hour.
+                            Confirmed deals and questions it cannot answer go to the AI alerts page. It answers only from <code>storage/app/ai/knowledge.md</code>.
+                        </span>
+                    </span>
+                </label>
+                <label class="flex items-start gap-2 text-sm">
+                    <input type="checkbox" class="mt-0.5 h-4 w-4 accent-brand-600" :checked="s.aiMedia" @change="save({ aiMedia: $event.target.checked }, 'ai')" />
+                    <span>
+                        <span class="font-medium">Also send voice notes, photos and PDFs to the AI</span><br />
+                        <span class="text-xs text-slate-500">
+                            The AI listens to voice notes and looks at photos and PDFs (videos are left to the team), and saves a transcript under each file in the inbox.
+                            Payment screenshots are never confirmed by the AI: they go to the AI alerts page. Customers may send ID cards or other private files: on a free key Google may use them.
+                        </span>
+                    </span>
+                </label>
+                <span class="text-sm" :class="ok(notice.ai) ? 'text-emerald-600' : 'text-red-600'">{{ notice.ai }}</span>
+                <p v-if="s.aiReply && !s.geminiKeyHint" class="text-sm text-red-600">AI is on, but no Gemini key is saved: it will not answer.</p>
+                <p v-if="s.aiReply && !s.aiKnowledgeFound" class="text-sm text-red-600">AI is on, but storage/app/ai/knowledge.md is missing: it will not answer.</p>
+                <div>
+                    <label class="mb-1 block text-sm font-medium">Google AI Studio API key <span class="font-normal text-slate-500">{{ s.geminiKeyHint ? `(saved: ${s.geminiKeyHint})` : '(none saved)' }}</span></label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input v-model="geminiKey" type="password" autocomplete="off" class="input max-w-sm" placeholder="Paste a new key to replace it" />
+                        <button class="btn-primary" :disabled="!geminiKey.trim()" @click="saveGeminiKey(geminiKey.trim())">Save key</button>
+                        <button v-if="s.geminiKeyHint" class="btn-outline" @click="saveGeminiKey('')">Remove saved key</button>
+                        <span class="text-sm" :class="ok(notice.aiKey) ? 'text-emerald-600' : 'text-red-600'">{{ notice.aiKey }}</span>
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500">Free key: aistudio.google.com/apikey. On the free tier Google may use the chats to improve its models; a paid key does not. Stored encrypted; nobody can read it back here.</p>
+                </div>
+                <div>
+                    <label class="mb-1 block text-sm font-medium">Model</label>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <input v-model="s.geminiModel" class="input max-w-sm" maxlength="80" placeholder="gemini-flash-lite-latest" />
+                        <button class="btn-outline" @click="save({ geminiModel: s.geminiModel }, 'ai')">Save model</button>
+                    </div>
+                    <p class="mt-1 text-xs text-slate-500">gemini-flash-lite-latest has the most free requests per day; gemini-flash-latest writes better answers.</p>
+                </div>
             </div>
             <div class="mt-5 space-y-3 border-t border-slate-100 pt-4">
                 <div><label class="mb-1 block text-sm font-medium">My company name</label><input v-model="s.company" class="input" maxlength="100" placeholder="e.g. Probal Dip Software" /></div>

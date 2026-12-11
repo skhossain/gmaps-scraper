@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AiAlertController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BackupController;
@@ -8,14 +9,14 @@ use App\Http\Controllers\BusinessController;
 use App\Http\Controllers\CallController;
 use App\Http\Controllers\CollectorController;
 use App\Http\Controllers\CrmController;
-use App\Http\Controllers\MessageController;
-use App\Http\Controllers\PushController;
-use App\Http\Controllers\SettingController;
-use App\Http\Controllers\ProjectController;
-use App\Http\Controllers\TemplateController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InboxController;
+use App\Http\Controllers\MessageController;
 use App\Http\Controllers\PasswordController;
+use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PushController;
+use App\Http\Controllers\SettingController;
+use App\Http\Controllers\TemplateController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WhatsAppWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +55,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/templates', [TemplateController::class, 'page'])->middleware('perm:templates.manage,settings.manage')->name('templates');
         Route::get('/collector/export.csv', [BusinessController::class, 'export'])->middleware('perm:businesses.export')->name('businesses.export');
         Route::get('/inbox', [InboxController::class, 'page'])->middleware('perm:inbox.view')->name('inbox');
+        Route::get('/ai-alerts', [AiAlertController::class, 'index'])->middleware('perm:inbox.view')->name('ai-alerts');
         Route::get('/bulk', [BulkController::class, 'page'])->middleware('perm:bulk.send')->name('bulk');
 
         /* ---------- JSON used by the pages (same session login, CSRF-protected) ---------- */
@@ -107,6 +109,9 @@ Route::middleware('auth')->group(function () {
                 Route::get('/inbox/{waId}/notes', [InboxController::class, 'notes'])->where('waId', '[0-9+]+');
                 Route::post('/inbox/{waId}/notes', [InboxController::class, 'storeNote'])->where('waId', '[0-9+]+');
                 Route::delete('/inbox/notes/{note}', [InboxController::class, 'destroyNote']);
+                Route::get('/ai-alerts/unread', [AiAlertController::class, 'unread']);
+                Route::post('/ai-alerts/read-all', [AiAlertController::class, 'markAllRead']);
+                Route::post('/ai-alerts/{alert}/read', [AiAlertController::class, 'markRead']);
             });
             Route::post('/inbox/messages/{message}/forward', [InboxController::class, 'forward'])->middleware(['perm:inbox.view', 'perm:inbox.send']);
             Route::delete('/inbox/messages/{message}', [InboxController::class, 'destroy'])->middleware('perm:inbox.delete');

@@ -14,6 +14,17 @@ return [
     'ice_servers' => json_decode(env('ICE_SERVERS', '[{"urls":"stun:stun.l.google.com:19302"}]'), true) ?: [['urls' => 'stun:stun.l.google.com:19302']],
     'ring_seconds' => 70, // Meta gives ~30-60 s to answer; a call still ringing after this is closed as missed
 
+    // AI replies (Gemini, Google AI Studio) to customers, only inside the free 24-hour customer service window.
+    'ai_reply' => [
+        'enabled' => env('AI_REPLY_ENABLED', false),
+        'knowledge_file' => storage_path('app/ai/knowledge.md'), // products, modules, prices, FAQ: the only facts the AI may use
+        'delay_seconds' => 60,         // wait (at least 60 s) for the customer to finish typing, so quick messages get one answer
+        'rate_limit_wait_seconds' => 120, // Gemini free tier busy / limit reached: try again after this
+        'history' => 20,               // how many latest messages of the chat Gemini reads
+        'agent_pause_minutes' => 60,   // the AI stays quiet this long after an agent wrote in the chat
+        'media_max_mb' => 15,          // voice notes / photos / PDFs sent to Gemini in one answer, at most this much in all
+    ],
+
     'bulk' => [
         'max_recipients' => 5000,
         'run_seconds' => 45, // a bulk job sends for this long, then queues its own continuation

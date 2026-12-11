@@ -278,6 +278,18 @@ class Inbox
             'status' => 'sent', 'user_id' => $user->id, 'crm_message_id' => $this->logToCrm($conv, $text, $user, $wamid)]);
     }
 
+    /** A reply written by the AI: no agent, so it is not logged to the CRM under a user, and only in the 24-hour window. */
+    public function sendAiText(string $waId, string $text): WaChatMessage
+    {
+        if (! $this->conversation($waId)->windowOpen()) {
+            throw new WhatsAppException('The 24-hour window is closed: the AI only replies while it is open.');
+        }
+        $wamid = $this->client->sendText($waId, $text);
+
+        return $this->addMessage(['wa_id' => $waId, 'direction' => 'out', 'type' => 'text', 'body' => $text, 'wa_message_id' => $wamid,
+            'status' => 'sent', 'ai' => true]);
+    }
+
     /** Meta's limits per kind: image 5 MB, video / audio 16 MB, document 100 MB (this app caps every upload at 16 MB). */
     private const SEND_LIMITS = ['image' => 5, 'video' => 16, 'audio' => 16, 'document' => 16];
 

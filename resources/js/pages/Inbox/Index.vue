@@ -38,6 +38,12 @@ const fromFilter = ref(''); // datetime-local values, in the browser's time zone
 const toFilter = ref('');
 const filtered = computed(() => !!(search.value.trim() || projectFilter.value || categoryFilter.value || statusFilter.value || adFilter.value || userFilter.value || fromFilter.value || toFilter.value));
 const isoOf = (local) => (local ? new Date(local).toISOString() : '');
+// The filters fold away behind one button; its badge counts the ones in use (the time range counts once).
+const showFilters = ref(false);
+const activeFilters = computed(() => [projectFilter, categoryFilter, statusFilter, adFilter, userFilter].filter((f) => f.value).length + (fromFilter.value || toFilter.value ? 1 : 0));
+function clearFilters() {
+    for (const f of [projectFilter, categoryFilter, statusFilter, adFilter, userFilter, fromFilter, toFilter]) f.value = '';
+}
 // What Meta says our message costs (from its delivery reports).
 const PRICING = { regular: 'Charged', free_entry_point: 'Free (ad)', free_customer_service: 'Free' };
 const PRICING_LINE = { regular: 'Meta is charging for your last message to this customer.', free_entry_point: 'Meta confirmed: your last message was free (ad window).', free_customer_service: 'Meta: your last message was free, but not because of an ad window.' };
@@ -615,31 +621,33 @@ async function setCalling(enabled) {
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
                 <div v-if="tab === 'chats'" class="flex flex-col gap-2 p-2">
-                    <input v-model="search" type="search" class="input w-full" placeholder="Search name, number or message" @input="onSearch" />
-                    <div class="flex w-full gap-2">
-                        <select v-if="projects.length" v-model="projectFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show one project's chats">
+                    <div class="flex gap-2">
+                        <input v-model="search" type="search" class="input min-w-0 flex-1" placeholder="Search name, number or message" @input="onSearch" />
+                        <button type="button" class="btn-outline relative shrink-0 px-3 text-sm" :class="{ 'border-brand-600 text-brand-700': showFilters || activeFilters }" :aria-expanded="showFilters" @click="showFilters = !showFilters">
+                            Filters<span v-if="activeFilters" class="ml-1.5 rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">{{ activeFilters }}</span>
+                        </button>
+                    </div>
+                    <div v-if="showFilters" class="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs">
+                        <select v-if="projects.length" v-model="projectFilter" class="input min-w-0 px-1 py-1 text-xs" title="Show one project's chats">
                             <option value="">All projects</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option><option value="none">No project</option>
                         </select>
-                        <select v-model="categoryFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show one business type">
+                        <select v-model="categoryFilter" class="input min-w-0 px-1 py-1 text-xs" title="Show one business type">
                             <option value="">All types</option><option v-for="(label, key) in categories" :key="key" :value="key">{{ label }}</option><option value="none">No type</option>
                         </select>
-                        <select v-model="statusFilter" class="input min-w-0 flex-1 px-1 text-xs" title="Show customers with one status">
+                        <select v-model="statusFilter" class="input min-w-0 px-1 py-1 text-xs" title="Show customers with one status">
                             <option value="">All statuses</option><option v-for="(label, key) in statuses" :key="key" :value="key">{{ label }}</option><option value="none">No status</option>
                         </select>
-                    </div>
-                    <select v-model="adFilter" class="input w-full px-1 text-xs" title="Show customers who came from an ad">
-                        <option value="">All customers (ad or not)</option><option value="any">From any ad</option>
-                        <option v-for="a in ads" :key="a.id" :value="String(a.id)">Ad: {{ a.headline || a.source_id }} ({{ String(a.source_id).slice(-6) }})</option>
-                        <option value="unknown">Ad not known (marked by hand)</option>
-                    </select>
-                    <select v-if="users.length" v-model="userFilter" class="input w-full px-1 text-xs" title="Show chats where this team member sent a message">
-                        <option value="">Any team member</option><option v-for="u in users" :key="u.id" :value="String(u.id)">Sent by {{ u.username }}</option>
-                    </select>
-                    <div class="flex w-full items-center gap-1 text-xs text-slate-500">
-                        <input v-model="fromFilter" type="datetime-local" class="input min-w-0 flex-1 px-1 text-xs" title="Chats with a message from this time" />
-                        <span>–</span>
-                        <input v-model="toFilter" type="datetime-local" class="input min-w-0 flex-1 px-1 text-xs" title="Chats with a message up to this time" />
-                        <button v-if="fromFilter || toFilter" type="button" class="px-1 text-slate-400 hover:text-slate-700" title="Clear the time range" @click="fromFilter = ''; toFilter = ''">✕</button>
+                        <select v-if="users.length" v-model="userFilter" class="input min-w-0 px-1 py-1 text-xs" title="Show chats where this team member sent a message">
+                            <option value="">Any team member</option><option v-for="u in users" :key="u.id" :value="String(u.id)">Sent by {{ u.username }}</option>
+                        </select>
+                        <select v-model="adFilter" class="input col-span-2 min-w-0 px-1 py-1 text-xs" title="Show customers who came from an ad">
+                            <option value="">All customers (ad or not)</option><option value="any">From any ad</option>
+                            <option v-for="a in ads" :key="a.id" :value="String(a.id)">Ad: {{ a.headline || a.source_id }} ({{ String(a.source_id).slice(-6) }})</option>
+                            <option value="unknown">Ad not known (marked by hand)</option>
+                        </select>
+                        <label class="flex min-w-0 flex-col gap-0.5 text-[11px] text-slate-500">From<input v-model="fromFilter" type="datetime-local" class="input min-w-0 px-1 py-1 text-xs" title="Chats with a message from this time" /></label>
+                        <label class="flex min-w-0 flex-col gap-0.5 text-[11px] text-slate-500">To<input v-model="toFilter" type="datetime-local" class="input min-w-0 px-1 py-1 text-xs" title="Chats with a message up to this time" /></label>
+                        <button v-if="activeFilters" type="button" class="col-span-2 justify-self-end text-xs font-medium text-brand-600 hover:underline" @click="clearFilters">Clear all filters</button>
                     </div>
                 </div>
                 <p v-if="tab === 'chats' && !convs.length" class="p-6 text-center text-sm text-slate-500">{{ filtered ? 'No chats match this search or filter.' : 'No conversations yet. Messages customers send to your WhatsApp number appear here.' }}</p>
@@ -746,6 +754,7 @@ async function setCalling(enabled) {
                                         <audio v-else-if="m.type === 'audio'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 w-60 max-w-full"></audio>
                                         <video v-else-if="m.type === 'video'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 max-h-64 rounded-lg"></video>
                                         <a v-else :href="`/api/inbox/media/${m.id}`" class="mb-1 inline-block rounded bg-slate-100 px-2 py-1 text-xs font-medium text-brand-700 underline">Download {{ m.type }}</a>
+                                        <p v-if="m.media_text" class="mb-1 rounded bg-black/5 px-2 py-1 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-slate-600" :title="m.type === 'audio' ? 'Transcript by AI' : 'Description by AI'">🤖 {{ m.media_text }}</p>
                                     </template>
                                     <p v-if="m.body" class="[overflow-wrap:anywhere] whitespace-pre-wrap" :class="{ 'font-semibold': m.type === 'call_permission_reply' }">{{ m.body }}</p>
                                     <!-- Delete sits at the far end, away from Copy, so it is not tapped by mistake. -->
@@ -756,7 +765,7 @@ async function setCalling(enabled) {
                                             <button v-if="canForward(m)" type="button" class="rounded px-1.5 py-1 hover:bg-black/5 hover:text-brand-700" title="Forward to another chat" @click="forwarding = m">↪ Forward</button>
                                         </span>
                                         <span>
-                                            <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template>{{ formatMessageTime(m.created_at) }}
+                                            <template v-if="m.direction === 'out' && m.user">{{ m.user.username }} · </template><template v-else-if="m.direction === 'out' && m.ai">AI · </template>{{ formatMessageTime(m.created_at) }}
                                             <span v-if="m.direction === 'out' && PRICING[m.pricing_type]" :class="m.pricing_type === 'regular' ? 'font-semibold text-amber-700' : 'text-emerald-700'">· {{ PRICING[m.pricing_type] }}</span>
                                             <span v-if="m.direction === 'out'" class="ml-0.5" :class="{ 'text-sky-500': m.status === 'read', 'font-bold text-red-600': m.status === 'failed' }" :title="m.status">{{ TICKS[m.status] || '' }}</span>
                                         </span>

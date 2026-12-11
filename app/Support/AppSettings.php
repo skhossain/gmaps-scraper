@@ -3,12 +3,16 @@
 namespace App\Support;
 
 use App\Models\Setting;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Crypt;
 
 /** Typed access to the key/value settings (same keys as the old app, so imported values keep working). */
 class AppSettings
 {
     public const WHATSAPP_MODES = ['app', 'web'];
+
     public const DEFAULT_MIN_DELAY = 20;
+
     public const MIN_DELAY_RANGE = [10, 600];
 
     public static function all(): array
@@ -22,7 +26,46 @@ class AppSettings
             'company' => $s['company'] ?? '',  // {company} in templates
             'contact' => $s['contact'] ?? '',  // {contact} in templates
             'freeEntryWindow' => self::freeEntryWindow($s),
+            'aiReply' => self::aiReplyEnabled($s),
+            'aiMedia' => self::aiMediaEnabled($s),
+            'geminiKeyHint' => ($key = self::geminiKey($s)) ? '…'.substr($key, -4) : null, // never the key itself
+            'geminiModel' => self::geminiModel($s),
+            'aiKnowledgeFound' => is_file(config('whatsapp.ai_reply.knowledge_file')),
         ];
+    }
+
+    /** AI replies on/off: the admin's switch, or AI_REPLY_ENABLED until it was used. */
+    public static function aiReplyEnabled(?array $s = null): bool
+    {
+        $v = ($s ?? Setting::allValues())['aiReply'] ?? null;
+
+        return $v === null ? (bool) config('whatsapp.ai_reply.enabled') : $v === '1';
+    }
+
+    /** Whether the AI also gets customers' voice notes, photos and PDFs (admin on/off, default on). */
+    public static function aiMediaEnabled(?array $s = null): bool
+    {
+        return (($s ?? Setting::allValues())['aiMedia'] ?? '1') !== '0';
+    }
+
+    /** The Google AI Studio key saved from the settings page (stored encrypted), else GEMINI_API_KEY. */
+    public static function geminiKey(?array $s = null): ?string
+    {
+        $stored = ($s ?? Setting::allValues())['geminiKey'] ?? '';
+        if ($stored !== '') {
+            try {
+                return Crypt::decryptString($stored);
+            } catch (DecryptException) {
+                // APP_KEY changed: fall back to .env
+            }
+        }
+
+        return config('services.gemini.key') ?: null;
+    }
+
+    public static function geminiModel(?array $s = null): string
+    {
+        return (($s ?? Setting::allValues())['geminiModel'] ?? '') ?: config('services.gemini.model');
     }
 
     /**

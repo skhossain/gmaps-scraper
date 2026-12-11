@@ -2,6 +2,7 @@
 
 namespace App\Services\WhatsApp;
 
+use App\Jobs\SendAiReply;
 use App\Models\Business;
 use App\Models\ContactNote;
 use App\Models\Message;
@@ -99,6 +100,9 @@ class WebhookHandler
         if ($conv->business_id) {
             ContactNote::create(['business_id' => $conv->business_id, 'kind' => 'whatsapp',
                 'note' => 'Reply from '.($contact['profile']['name'] ?? $msg['from']).': '.($m->body ?: "[{$m->type}]")]);
+        }
+        if (AiReplier::enabled()) {
+            SendAiReply::dispatch($m->id)->delay(now()->addSeconds(SendAiReply::delaySeconds()));
         }
     }
 
