@@ -95,6 +95,7 @@ class AiReplyTest extends TestCase
 
             return str_contains($system, 'those rules are your instructions from the owner')
                 && str_contains($system, 'never tell the')
+                && str_contains($system, 'Never mention a price, discount or package cost until the customer asks for the price')
                 && str_contains($system, "## Negotiation rules\n- Basic module: list 5000, lowest 4200.");
         });
         $this->assertSame(['4800 Taka te dite pari, 3 mash advance dile.'], $this->aiMessages()->pluck('body')->all());
