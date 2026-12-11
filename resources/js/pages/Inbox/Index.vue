@@ -602,7 +602,8 @@ async function setCalling(enabled) {
                                 </span>
                                 <span class="shrink-0 text-xs text-slate-400">{{ formatTime(c.created_at, { dateStyle: 'short', timeStyle: 'short' }) }}</span>
                             </button>
-                            <div v-if="c.recording_status && can('calls.recordings')" class="px-3 pb-2.5 pl-11">
+                            <p v-if="c.recording_status === 'failed' && can('calls.recordings')" class="px-3 pb-2.5 pl-11 text-xs text-slate-400">Recording could not be saved.</p>
+                            <div v-else-if="c.recording_status && can('calls.recordings')" class="px-3 pb-2.5 pl-11">
                                 <template v-if="playing === c.id">
                                     <audio :src="`/api/call-recordings/${c.id}`" controls autoplay class="h-9 w-full" @error="onPlayError(c.id)"></audio>
                                     <p v-if="playError" class="mt-1 text-xs text-red-600">Recording cannot be played: {{ playError }}</p>

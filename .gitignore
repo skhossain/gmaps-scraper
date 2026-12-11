@@ -40,3 +40,6 @@ node_modules/
 
 # the collector's browser (node collector-worker/install-browser.cjs), ~280 MB per machine
 /collector-worker/chrome/
+
+# database dumps (real customer data): never commit
+/DB/

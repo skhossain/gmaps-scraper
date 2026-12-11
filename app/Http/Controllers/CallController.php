@@ -2,17 +2,18 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\WaCall;
 use App\Models\Setting;
+use App\Models\WaCall;
+use App\Models\WaConversation;
 use App\Services\WhatsApp\Calls;
-use App\Services\WhatsApp\Recordings;
-use Illuminate\Support\Facades\Storage;
 use App\Services\WhatsApp\Inbox;
+use App\Services\WhatsApp\Recordings;
 use App\Services\WhatsApp\WhatsAppClient;
 use App\Support\Audit;
 use App\Support\Realtime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 /** WhatsApp calls: answering, rejecting, hanging up, calling out, call permission, calling on/off. */
 class CallController extends Controller
@@ -51,6 +52,7 @@ class CallController extends Controller
      */
     public function recording(Request $request, WaCall $call)
     {
+        abort_if($call->recording_status === 'failed', 404, 'The recording of this call could not be saved.');
         abort_unless(in_array($call->recording_status, ['recording', 'local', 'uploaded'], true), 404, 'No recording for this call.');
         $range = (string) $request->header('Range');
         if ($range === '' || str_starts_with($range, 'bytes=0-')) { // players send several range requests per play
@@ -117,7 +119,7 @@ class CallController extends Controller
             $q->where('id', '<', $before);
         }
         $calls = $q->get(['id', 'wa_call_id', 'direction', 'wa_id', 'status', 'user_id', 'created_at', 'answered_at', 'ended_at', 'duration', 'end_reason', 'recording_status']);
-        $names = \App\Models\WaConversation::with('business:id,name')->whereIn('wa_id', $calls->pluck('wa_id')->unique())->get()
+        $names = WaConversation::with('business:id,name')->whereIn('wa_id', $calls->pluck('wa_id')->unique())->get()
             ->mapWithKeys(fn ($c) => [$c->wa_id => $c->business?->name ?? $c->name]);
 
         return response()->json(['calls' => $calls->map(fn ($c) => $c->toArray() + ['name' => $names[$c->wa_id] ?? null])]);

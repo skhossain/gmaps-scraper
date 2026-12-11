@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\UploadRecording;
 use App\Models\AuditLog;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\WaCall;
 use App\Models\WaConversation;
 use App\Services\Backup;
+use App\Services\WhatsApp\Recordings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -89,6 +91,23 @@ class RecordingAndBackupTest extends TestCase
         $call->update(['recording_updated_at' => now()->subHour()]);
         $this->artisan('crm:recordings')->assertSuccessful();
         $this->assertSame('uploaded', $call->fresh()->recording_status);
+    }
+
+    public function test_a_second_upload_of_the_same_recording_does_not_mark_it_failed(): void
+    {
+        $agent = $this->user(['calls.receive'], 'agent');
+        $call = $this->makeCall($agent);
+        $this->chunk($agent, 0, 'AAAA');
+        $this->actingAs($agent)->postJson('/api/calls/wacid.REC/recording/finish'); // uploaded (the queue is synchronous in tests)
+
+        $call->update(['recording_status' => 'local']); // a copy of the job that started before the first one finished
+        (new UploadRecording($call->id))->handle(app(Recordings::class));
+        $this->assertSame('uploaded', $call->fresh()->recording_status);
+
+        $call->update(['recording_status' => 'failed']); // marked by the old code: the sweeper makes it playable again
+        $this->artisan('crm:recordings')->assertSuccessful();
+        $this->assertSame('uploaded', $call->fresh()->recording_status);
+        $this->actingAs($this->user(['calls.recordings'], 'manager'))->get("/api/call-recordings/{$call->id}")->assertOk();
     }
 
     public function test_abandoned_recording_is_finished_by_the_sweeper(): void
