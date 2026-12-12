@@ -439,6 +439,8 @@ class AiReplyTest extends TestCase
         $this->assertArrayNotHasKey('meet_time_chosen', $this->geminiRequest()['generationConfig']['responseSchema']['properties']);
         $this->assertStringContainsString('Before any demo link, video or Meet time, even when the very first message asks for a demo', $system);
         $this->assertStringContainsString('End almost every reply with one easy question', $system);
+        $this->assertStringContainsString('Live Google Meet demo FIRST', $system);
+        $this->assertStringContainsString('Do NOT send the demo link', $system);
         $this->assertSame(0, AiAlert::count());
     }
 

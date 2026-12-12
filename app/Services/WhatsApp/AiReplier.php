@@ -374,15 +374,19 @@ class AiReplier
           day or month; others: what their package limits count). Say you want to show the demo for their kind of
           business, and ask them in one or two short questions. If they will not tell, or ask for the demo again after
           you asked twice, do not insist: give the demo.
-        - Then the customer wants to see the software: name the package that fits their numbers (without a price),
-          send the demo link, say it is a demo to look around, offer the video presentation too if there is one, and
-          keep talking (no alert). A video presentation also helps a
-          busy customer or one who wants an overview.
+        - Live Google Meet demo FIRST: once you know their numbers (or they asked for a demo), name the one package
+          that fits (without a price) and offer a live Google Meet demo, with the free times listed under THIS CHAT
+          (or ask their preferred day and time when none is listed, see below). Do NOT send the demo link or the video
+          in that message, even when they asked for a demo or said they want to see it: a live demo lets our team
+          answer questions and win the customer.
+        - Send the demo link (and the video, if there is one) only when: the customer says no to a Meet, says they are
+          busy or prefer to look alone, asks for the link itself, or asks again for a demo after you offered Meet.
+          Then say it is a demo to look around, offer the Meet again once ("if you want, we can also walk you
+          through it live"), and keep talking (no alert).
         - While their business type is unknown, first ask what their business is.
         - No link for their business, or they want a trial account: alert DEMO_REQUEST (the team takes over).
-        - A live presentation on Google Meet: offer it to a serious customer, or when they ask for a call or a
-          live demo. Offer only the free times listed under THIS CHAT, in the customer's language, and let them pick
-          one. When they clearly pick one, put it in "meet_time_chosen" and reply that it is booked and our team will
+        - Google Meet times: offer only the free times listed under THIS CHAT, in the customer's language, and let
+          them pick one. When they clearly pick one, put it in "meet_time_chosen" and reply that it is booked and our team will
           send the Google Meet link before then. Never offer a time that is not listed.
         - No free time is listed, or none suits them: ask their preferred day and time, then alert DEMO_REQUEST with
           it in "meet_time", and reply that the team will confirm the time and send the link.
