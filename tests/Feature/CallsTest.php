@@ -195,6 +195,19 @@ class CallsTest extends TestCase
     }
 
     /** Android: call pushes are data-only so the app's own code shows the full-screen ringing screen. */
+    public function test_call_history_loads_page_by_page_with_the_full_count(): void
+    {
+        foreach (range(1, 12) as $i) {
+            WaCall::create(['wa_call_id' => "wacid.{$i}", 'direction' => 'in', 'wa_id' => '8801712345678', 'status' => 'completed']);
+        }
+        $viewer = $this->user(['inbox.view'], 'viewer');
+
+        $first = $this->actingAs($viewer)->getJson('/api/calls?limit=10')->assertOk()->assertJsonCount(10, 'calls')->assertJsonPath('total', 12);
+        $last = $first->json('calls.9.id');
+        $this->actingAs($viewer)->getJson("/api/calls?limit=10&before={$last}")
+            ->assertJsonCount(2, 'calls')->assertJsonPath('total', 12)->assertJsonPath('calls.1.wa_call_id', 'wacid.1'); // the oldest, last
+    }
+
     public function test_fcm_call_pushes_are_data_only_other_pushes_are_notifications(): void
     {
         $key = openssl_pkey_new(['private_key_bits' => 2048]);

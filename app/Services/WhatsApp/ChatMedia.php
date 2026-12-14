@@ -3,8 +3,10 @@
 namespace App\Services\WhatsApp;
 
 use App\Exceptions\WhatsAppException;
+use App\Jobs\CopyChatMedia;
 use App\Models\WaChatMessage;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /** Our own copy of every photo / voice note / video / document in R2, so chats keep working after Meta drops the file. */
 class ChatMedia
@@ -23,7 +25,7 @@ class ChatMedia
             return;
         }
         try {
-            \App\Jobs\CopyChatMedia::dispatch($m->id)->afterCommit();
+            CopyChatMedia::dispatch($m->id)->afterCommit();
         } catch (\Throwable $e) {
             report($e); // crm:chat-media picks it up later
         }
@@ -54,6 +56,26 @@ class ChatMedia
         }
 
         return $file;
+    }
+
+    /**
+     * A short-lived link straight to our R2 copy, so the browser downloads the file from R2 and no PHP worker is held while it does.
+     * Null when there is no stored copy: the file then has to come through fetch().
+     */
+    public function signedUrl(WaChatMessage $m): ?string
+    {
+        if (! self::configured() || $m->media_status !== 'stored' || ! $m->media_path) {
+            return null;
+        }
+        $mime = $m->media_mime ?: 'application/octet-stream';
+        $name = self::filename($m, $mime);
+        $inline = (bool) preg_match('#^(image|audio|video)/#', $mime);
+
+        return Storage::disk('r2')->temporaryUrl($m->media_path, now()->addHours(2), [
+            'ResponseContentType' => $mime,
+            'ResponseContentDisposition' => HeaderUtils::makeDisposition($inline ? 'inline' : 'attachment', $name, preg_replace('/[^\x20-\x7e]/', '_', $name)),
+            'ResponseCacheControl' => 'private, max-age=86400',
+        ]);
     }
 
     /** Phones need a real file name with an extension to save a download; the URL alone ("/media/5") gives none. */

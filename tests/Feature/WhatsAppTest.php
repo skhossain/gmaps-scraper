@@ -21,6 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
@@ -548,7 +549,7 @@ class WhatsAppTest extends TestCase
         Http::fake(['graph.facebook.com/*' => Http::response(['error' => ['message' => 'Invalid OAuth access token', 'code' => 190]], 401)]);
         $this->actingAs($this->user(['inbox.view', 'inbox.send', 'whatsapp.paid']))
             ->postJson('/api/inbox/8801712345678/messages', ['template' => ['name' => 'x', 'language' => 'en']])
-            ->assertStatus(502)->assertJsonPath('message', 'Invalid OAuth access token');
+            ->assertStatus(422)->assertJsonPath('message', 'Invalid OAuth access token');
     }
 
     public function test_media_is_proxied_safely(): void
@@ -563,6 +564,21 @@ class WhatsAppTest extends TestCase
         $res->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->assertSame('JPEGDATA', $res->getContent());
         $this->assertStringContainsString("default-src 'none'", $res->headers->get('Content-Security-Policy'));
+    }
+
+    public function test_media_stored_in_r2_redirects_to_a_signed_link_without_fetching_it(): void
+    {
+        Http::fake();
+        Storage::fake('r2');
+        Storage::disk('r2')->buildTemporaryUrlsUsing(fn (string $path, $expiration, array $options) => "https://r2.example/{$path}?type=".urlencode($options['ResponseContentType']));
+        config(['backup.configured' => true]);
+        WaConversation::create(['wa_id' => '8801712345678']);
+        $m = WaChatMessage::create(['wa_id' => '8801712345678', 'direction' => 'in', 'type' => 'image', 'media_id' => 'MEDIA1',
+            'media_status' => 'stored', 'media_path' => 'chat-media/1', 'media_mime' => 'image/jpeg']);
+
+        $this->actingAs($this->user(['inbox.view']))->get("/api/inbox/media/{$m->id}")
+            ->assertRedirect('https://r2.example/chat-media/1?type=image%2Fjpeg');
+        Http::assertNothingSent(); // neither Meta nor R2 is called while a PHP worker waits
     }
 
     /* ---------- bulk ---------- */

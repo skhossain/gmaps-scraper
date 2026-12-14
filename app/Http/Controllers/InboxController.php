@@ -278,7 +278,12 @@ class InboxController extends Controller
     public function media(WaChatMessage $message)
     {
         abort_unless($message->media_id, 404);
-        ['body' => $body, 'mime' => $mime] = app(ChatMedia::class)->fetch($message);
+        $media = app(ChatMedia::class);
+        if ($url = $media->signedUrl($message)) {
+            // The browser keeps this redirect for less time than the link lives (2 hours), so a cached one never points at an expired link.
+            return redirect()->away($url)->header('Cache-Control', 'private, max-age=3600');
+        }
+        ['body' => $body, 'mime' => $mime] = $media->fetch($message);
         $inline = (bool) preg_match('#^(image|audio|video)/#', $mime);
         $name = ChatMedia::filename($message, $mime);
 

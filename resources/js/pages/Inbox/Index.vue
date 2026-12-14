@@ -145,6 +145,31 @@ const TICKS = { sent: '✓', delivered: '✓✓', read: '✓✓', failed: '!' };
 const isMedia = (m) => !!m.media_id;
 const photo = ref(null); // URL of the photo open in the viewer
 
+/* ---------- media loads only when needed ---------- */
+// Each file is a request to the server: a chat full of photos must not ask for all of them at once.
+// The newest 10 load when the chat opens; an older one loads when it is scrolled near the screen. Once loaded it stays.
+const RECENT_MEDIA = 10;
+const LAZY_MEDIA = ['image', 'sticker', 'audio', 'video'];
+const mediaShown = reactive(new Set());
+const mediaReady = (m) => !LAZY_MEDIA.includes(m.type) || mediaShown.has(m.id);
+watch(current, () => mediaShown.clear());
+// The newest files of the chat, as the list grows at either end (opened, new message, older loaded).
+watch(() => messages.value.filter(isMedia).slice(-RECENT_MEDIA).map((m) => m.id), (ids) => ids.forEach((id) => mediaShown.add(id)), { immediate: true });
+/** v-near="fn": calls fn once, when the element comes within 300px of the screen (an older file, the next page of calls). */
+const vNear = {
+    mounted(el, { value }) {
+        el._near = new IntersectionObserver((entries) => {
+            if (!entries.some((e) => e.isIntersecting)) return;
+            el._near.disconnect();
+            value();
+        }, { rootMargin: '300px 0px' });
+        el._near.observe(el);
+    },
+    beforeUnmount(el) {
+        el._near?.disconnect();
+    },
+};
+
 /* ---------- reply, copy, forward ---------- */
 const replying = ref(null);   // the message the next one quotes
 const forwarding = ref(null); // the message being forwarded
@@ -523,7 +548,7 @@ function onMessage(d) {
         if (d.message.direction === 'in' && !document.hidden) markRead();
     }
     reloadListSoon();
-    if (d.message?.type === 'call' && tab.value === 'calls') loadCalls();
+    if (d.message?.type === 'call' && tab.value === 'calls') loadCalls(true);
 }
 function onStatus(d) {
     if (d.waId !== current.value) return;
@@ -571,8 +596,33 @@ async function onPlayError(id) {
     const body = await res.json().catch(() => null);
     playError.value = (body?.message || 'The server answered with an error') + ` (HTTP ${res.status})`;
 }
-async function loadCalls() {
-    calls.value = (await api('GET', '/api/calls?limit=100').catch(() => ({ calls: [] }))).calls;
+// 10 calls at first; the next 10 load as the list is scrolled to its end.
+const CALLS_PAGE = 10;
+const callsTotal = ref(0);
+const moreCalls = ref(false);
+let loadingCalls = false;
+/** The newest calls. keep: as many as are already shown (a call came in), else the first page (the tab was opened). */
+async function loadCalls(keep = false) {
+    const limit = keep ? Math.min(200, Math.max(CALLS_PAGE, calls.value.length)) : CALLS_PAGE;
+    const d = await api('GET', `/api/calls?limit=${limit}`).catch(() => null);
+    if (!d) return;
+    calls.value = d.calls;
+    callsTotal.value = d.total;
+    moreCalls.value = d.calls.length >= limit;
+}
+async function loadMoreCalls() {
+    if (loadingCalls || !moreCalls.value || !calls.value.length) return;
+    loadingCalls = true;
+    try {
+        const d = await api('GET', `/api/calls?limit=${CALLS_PAGE}&before=${calls.value[calls.value.length - 1].id}`);
+        calls.value.push(...d.calls.filter((c) => !calls.value.some((x) => x.id === c.id)));
+        callsTotal.value = d.total;
+        moreCalls.value = d.calls.length >= CALLS_PAGE;
+    } catch {
+        moreCalls.value = false;
+    } finally {
+        loadingCalls = false;
+    }
 }
 watch(tab, (t) => { if (t === 'calls') { loadCalls(); if (can('settings.manage')) loadCalling(); } });
 const fmtDuration = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -619,7 +669,7 @@ async function setCalling(enabled) {
             <!-- conversations -->
             <section class="flex h-[calc(100dvh-9.5rem)] min-w-0 flex-col rounded-xl border border-slate-200 bg-white" :class="{ 'max-lg:hidden': viewing }">
                 <div class="flex items-center gap-1 border-b border-slate-100 p-2">
-                    <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }} <span class="ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums" :class="tab === t ? 'bg-brand-100' : 'bg-slate-100'">{{ t === 'chats' ? listTotal : calls.length }}</span></button>
+                    <button v-for="t in ['chats', 'calls']" :key="t" class="flex-1 rounded-lg px-3 py-2 text-sm font-semibold capitalize" :class="tab === t ? 'bg-brand-50 text-brand-700' : 'text-slate-600 hover:bg-slate-50'" @click="tab = t">{{ t }} <span class="ml-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums" :class="tab === t ? 'bg-brand-100' : 'bg-slate-100'">{{ t === 'chats' ? listTotal : callsTotal }}</span></button>
                     <button v-if="canPaid" class="btn-primary shrink-0" title="A new chat starts with a template (a paid message)" @click="newChat">+ New</button>
                 </div>
                 <div v-if="tab === 'calls'" class="min-h-0 flex-1 overflow-y-auto">
@@ -655,6 +705,8 @@ async function setCalling(enabled) {
                             </div>
                         </li>
                     </ul>
+                    <!-- Keyed by the count so it is put back after each page: if the end is still on screen, the next page loads too. -->
+                    <p v-if="moreCalls" :key="calls.length" v-near="loadMoreCalls" class="p-3 text-center text-xs text-slate-400">Loading more calls...</p>
                     <p v-if="!calls.length" class="p-6 text-center text-sm text-slate-500">No calls yet.</p>
                 </div>
                 <div v-if="tab === 'chats'" class="flex flex-col gap-2 p-2">
@@ -787,7 +839,8 @@ async function setCalling(enabled) {
                                         <span class="line-clamp-2 [overflow-wrap:anywhere] text-slate-600">{{ snippet(m.reply_to) }}</span>
                                     </button>
                                     <template v-if="isMedia(m)">
-                                        <button v-if="m.type === 'image' || m.type === 'sticker'" type="button" class="block cursor-zoom-in" title="View photo" @click="photo = `/api/inbox/media/${m.id}`"><img :src="`/api/inbox/media/${m.id}`" loading="lazy" alt="" class="mb-1 max-h-64 rounded-lg" :class="{ 'w-32': m.type === 'sticker' }" /></button>
+                                        <div v-if="!mediaReady(m)" v-near="() => mediaShown.add(m.id)" class="mb-1 flex h-32 w-48 max-w-full items-center justify-center rounded-lg bg-black/5 text-xs text-slate-500">{{ snippet({ type: m.type }) }}</div>
+                                        <button v-else-if="m.type === 'image' || m.type === 'sticker'" type="button" class="block cursor-zoom-in" title="View photo" @click="photo = `/api/inbox/media/${m.id}`"><img :src="`/api/inbox/media/${m.id}`" loading="lazy" alt="" class="mb-1 max-h-64 rounded-lg" :class="{ 'w-32': m.type === 'sticker' }" /></button>
                                         <audio v-else-if="m.type === 'audio'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 w-60 max-w-full"></audio>
                                         <video v-else-if="m.type === 'video'" controls preload="none" :src="`/api/inbox/media/${m.id}`" class="mb-1 max-h-64 rounded-lg"></video>
                                         <a v-else :href="`/api/inbox/media/${m.id}`" class="mb-1 inline-block rounded bg-slate-100 px-2 py-1 text-xs font-medium text-brand-700 underline">Download {{ m.type }}</a>

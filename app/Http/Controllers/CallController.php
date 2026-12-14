@@ -115,6 +115,7 @@ class CallController extends Controller
         if ($w = $request->query('waId')) {
             $q->where('wa_id', Inbox::waId($w));
         }
+        $total = $q->toBase()->getCountForPagination(); // every call, not just this page: the list loads page by page
         if ($before = $request->integer('before')) {
             $q->where('id', '<', $before);
         }
@@ -122,7 +123,7 @@ class CallController extends Controller
         $names = WaConversation::with('business:id,name')->whereIn('wa_id', $calls->pluck('wa_id')->unique())->get()
             ->mapWithKeys(fn ($c) => [$c->wa_id => $c->business?->name ?? $c->name]);
 
-        return response()->json(['calls' => $calls->map(fn ($c) => $c->toArray() + ['name' => $names[$c->wa_id] ?? null])]);
+        return response()->json(['calls' => $calls->map(fn ($c) => $c->toArray() + ['name' => $names[$c->wa_id] ?? null]), 'total' => $total]);
     }
 
     public function ringing(): JsonResponse
